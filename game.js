@@ -7,6 +7,7 @@
 
 const LIMIT = 300, WIN_AT = 5, ROUND_MS = 60000;
 const G = {
+  draft: false,              // true when you've typed your next answer before the round started
   score: { human: 0, ai: 0 },
   round: 0,
   phase: 'idle',             // idle | countdown | answering | voting | waiting | result | over
@@ -425,6 +426,7 @@ function renderVoting() {
 function renderControls() {
   const s = G.aiCtl ? G.cur : G.manual;
   const locked = G.aiCtl || G.phase === 'countdown' || G.phase === 'answering';
+  $('#kbd').classList.toggle('off', hBox.readOnly && G.phase === 'answering');
   $('#gCtl').classList.toggle('ai', G.aiCtl);
   const ctl = $('#aiCtl'); ctl.textContent = 'AI control: ' + (G.aiCtl ? 'ON' : 'OFF'); ctl.setAttribute('aria-pressed', G.aiCtl);
   ctl.disabled = G.phase === 'countdown' || G.phase === 'answering';
@@ -447,9 +449,31 @@ function renderControls() {
 }
 
 /* ---------- the round ---------- */
+/* You can type at any time. Text typed before or between rounds is your next answer and carries
+   into the round; once you submit, your answer locks until the round is over. */
+function setLocked(on) {
+  hBox.readOnly = on; hBox.classList.toggle('locked', on);
+  $('#hDone').disabled = on || !hBox.value.trim();
+  $('#kbd').classList.toggle('off', on && G.phase === 'answering');   // dim only after you've answered this round
+}
+// Called on the first key after a round: clears the old answer and starts a new one.
+function beginDraft() {
+  if (!hBox.readOnly) return true;
+  if (G.phase === 'answering') return false;            // already answered this round
+  hBox.value = ''; G.draft = true; setLocked(false);
+  hBox.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+// Done / Enter: submit during a round, otherwise start the next round.
+function gameEnter() {
+  if (G.phase === 'answering') return submitHuman(false);
+  if (G.phase === 'idle' || G.phase === 'result') return startRound();
+  if (G.phase === 'over') { const keep = hBox.readOnly ? '' : hBox.value; newMatch(); if (G.draft = !!keep.trim()) { hBox.value = keep; setLocked(false); hBox.dispatchEvent(new Event('input')); } return startRound(); }
+}
 function resetSides() {
-  hBox.value = ''; hBox.disabled = true; $('#hDone').disabled = true;
-  $('#hCount').textContent = '0/' + LIMIT; $('#hTime').textContent = ''; $('#aTime').textContent = '';
+  if (!G.draft) hBox.value = '';
+  setLocked(false); hBox.dispatchEvent(new Event('input'));
+  $('#hTime').textContent = ''; $('#aTime').textContent = '';
   setAiText(''); setAiStatus('');
   $('#hSide').classList.remove('win'); $('#aSide').classList.remove('win');
 }
@@ -467,7 +491,7 @@ async function startRound() {
   G.phase = 'answering'; renderCard(); renderControls();
   const ctrl = G.ctrl = new AbortController();
   G.t0 = performance.now();
-  hBox.disabled = false; hBox.focus();
+  hBox.focus();
   G.tick = setInterval(() => { const c = $('#gClock'); if (c) c.textContent = secs(performance.now() - G.t0); }, 100);
   const timeout = setTimeout(() => { if (G.human.ms == null) submitHuman(true); ctrl.abort(); }, ROUND_MS);
 
@@ -505,7 +529,7 @@ async function startRound() {
   if (G.human.ms != null) { G.humanMs = Math.round(G.humanMs * .6 + G.human.ms * .4); store.set('humanMs', G.humanMs); }
   if (first === 'human' && !G.ai.done) { ctrl.abort(); aBox.classList.remove('typing'); setAiStatus('Stopped: Human got it right first.'); }
   if (first === 'ai' && !G.human.done) {
-    hBox.disabled = true; $('#hDone').disabled = true; hBox.blur();
+    G.draft = false; setLocked(true);
     $('#hTime').textContent = 'too slow: the AI got it first';
   }
   if (exact) {
@@ -522,7 +546,7 @@ function submitHuman(timedOut) {
   if (!timedOut && !hBox.value.trim()) { hBox.focus(); return; }
   G.human.ms = timedOut && !hBox.value.trim() ? null : performance.now() - G.t0;
   G.human.text = hBox.value.trim().slice(0, LIMIT);
-  hBox.disabled = true; $('#hDone').disabled = true;
+  G.draft = false; setLocked(true);
   $('#hTime').textContent = G.human.ms == null ? 'no answer' : '⏱ ' + secs(G.human.ms);
   G.humanDone?.();
 }
@@ -553,7 +577,7 @@ function finishRound(winner, lines, verdict) {
 function newMatch() {
   G.ctrl?.abort(); G.judgeCtrl?.abort(); G.ctrl = null; clearInterval(G.tick);
   G.score = { human: 0, ai: 0 }; G.round = 0; G.phase = 'idle'; G.q = null; G.cur = null; G.ai = null; G.used.clear();
-  resetSides(); renderScores(); renderCard(); renderControls();
+  G.draft = false; resetSides(); renderScores(); renderCard(); renderControls();
 }
 
 /* ---------- wiring ---------- */
@@ -566,10 +590,14 @@ qCard.addEventListener('click', e => {
 });
 hBox.addEventListener('input', () => {
   $('#hCount').textContent = hBox.value.length + '/' + LIMIT;
-  $('#hDone').disabled = !hBox.value.trim();
+  $('#hDone').disabled = hBox.readOnly || !hBox.value.trim();
+  if (!hBox.readOnly && hBox.value.trim() && G.phase !== 'answering') G.draft = true;
 });
-hBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitHuman(false); } });
-$('#hDone').addEventListener('click', () => submitHuman(false));
+hBox.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); gameEnter(); return; }
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) beginDraft();   // a physical keyboard can start a new answer too
+});
+$('#hDone').addEventListener('click', () => gameEnter());
 $('#hDone').addEventListener('pointerdown', e => e.preventDefault());   // keep focus (and the layout) until the click lands
 
 $('#aiCtl').addEventListener('click', () => {

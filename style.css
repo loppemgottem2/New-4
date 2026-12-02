@@ -228,6 +228,7 @@ body.game-on #app > footer { display: none; }
 }
 textarea.box:focus { border-color: var(--human-ink); }
 textarea.box:disabled { opacity: 1; }
+textarea.box.locked { color: #444; }
 .box.typing::after { content: "▍"; animation: blink 1s steps(1) infinite; }
 .side.win .box { box-shadow: inset 0 0 0 2px currentColor; }
 .side.win .pts { animation: pop .5s ease-out; }

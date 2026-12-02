@@ -66,8 +66,9 @@
       lastShift = now; render(); return;
     }
     if (k === 'SYM' || k === 'SYM2' || k === 'ABC') { page = k === 'SYM' ? 'sym' : k === 'SYM2' ? 'sym2' : 'abc'; render(); return; }
+    if (k === 'ENTER') { gameEnter(); return; }
+    if (!beginDraft()) return;                 // answer already submitted this round
     if (k === 'BACK') { backspace(); return; }
-    if (k === 'ENTER') { submitHuman(false); return; }
     if (k === 'SPACE') {
       const now = Date.now(), b = before();
       // Double space after a word types ". " like Android does.
@@ -98,14 +99,14 @@
   ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => kbd.addEventListener(t, stopRepeat));
   kbd.addEventListener('contextmenu', e => e.preventDefault());
 
-  // The keyboard is live only while you can answer; it dims (without moving) the rest of the time.
+  // The keyboard is always live; it only dims (without moving) after you've answered during a round.
+  // Each fresh answer starts on letters with a capital.
   const sync = () => {
-    const off = hBox.disabled;
-    kbd.classList.toggle('off', off);
-    if (off) stopRepeat();
-    else if (!hBox.value) { page = 'abc'; shift = 'once'; render(); }
+    if (kbd.classList.contains('off')) stopRepeat();
+    if (!hBox.value && (page !== 'abc' || shift !== 'once')) { page = 'abc'; shift = 'once'; render(); }
   };
-  new MutationObserver(sync).observe(hBox, { attributes: true, attributeFilter: ['disabled'] });
+  new MutationObserver(sync).observe(hBox, { attributes: true, attributeFilter: ['readonly'] });
+  hBox.addEventListener('input', () => { if (!hBox.value) sync(); });
   hBox.addEventListener('click', autoShift);   // tapping to move the caret updates auto-capital
   render(); sync();
 })();
