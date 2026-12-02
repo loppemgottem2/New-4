@@ -302,3 +302,5 @@ textarea.box.locked { color: #444; }
   .box { min-height: 40px; padding: 6px 10px; font-size: 14px; }
   .sfoot { height: 32px; font-size: 11.5px; }
 }
+
+.aerr { color: #9a3412; font-size: 13.5px; }

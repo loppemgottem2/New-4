@@ -5,7 +5,8 @@
    if they disagree, the round is a draw. With equally good answers, the faster side wins. First to 5.
    With AI control on, the AI picks mode, thinking level, Verify, Research and the model per question. */
 
-const LIMIT = 300, WIN_AT = 5, ROUND_MS = 60000;
+// You get ROUND_MS to answer; the AI gets AI_MS, so it isn't cut off just because you answered (or ran out of time) first.
+const LIMIT = 300, WIN_AT = 5, ROUND_MS = 60000, AI_MS = 120000;
 const G = {
   draft: false,              // true when you've typed your next answer before the round started
   score: { human: 0, ai: 0 },
@@ -236,22 +237,31 @@ async function runOne(m, msgs, s, signal, onText) {
 
 /* Free models are often busy or rate-limited. Instead of giving up (which would hand the round
    to the human, or end it as a draw), keep trying other models one at a time; if all are busy,
-   wait a moment and go round again, until just before the round's time runs out. */
+   wait a moment and go round again, until just before the AI's time runs out. Problems that
+   retrying can't fix (daily free limit used up, key rejected, privacy setting) stop at once,
+   and the real reason is shown. */
+const HOPELESS = /per.?day|daily|free-models-per-day|401|unauthor|invalid.*key|no auth|data policy|no endpoints|402|credits|payment/i;
 async function keepTrying(list, msgs, s, signal, ui, skip = new Set()) {
-  const deadline = G.t0 + ROUND_MS - 4000;
+  const deadline = G.t0 + AI_MS - 4000;
+  let lastErr = null;
   for (let pass = 0; performance.now() < deadline; pass++) {
     for (const m of list.slice(0, 8)) {
       if ((pass === 0 && skip.has(m)) || performance.now() > deadline) continue;
       ui.status(nice(m) + ' is answering…');
       try { const t = await runOne(m, msgs, s, signal, ui.text); if (t) return { m, t }; }
-      catch (e) { if (signal.aborted) throw e; ui.status(nice(m) + ' is busy, trying another…'); }
+      catch (e) {
+        if (signal.aborted) throw e;
+        lastErr = e;
+        if (HOPELESS.test(e.message)) throw new Error(friendly(e.message));
+        ui.status(nice(m) + ': ' + friendly(e.message).replace(/\.$/, '') + '. Trying another…');
+      }
     }
     if (performance.now() > deadline - 2500) break;
     ui.status('All models are busy, trying again…');
     await wait(2500);
     if (signal.aborted) throw abortError();
   }
-  throw new Error('No model could answer in time');
+  throw new Error('No model could answer' + (lastErr ? ': ' + friendly(lastErr.message) : '.'));
 }
 
 async function aiAnswer(q, s, signal, ui) {
@@ -306,7 +316,7 @@ async function aiAnswer(q, s, signal, ui) {
 
   if (s.mode !== 'council') res.draftMs = performance.now() - tAnswer;
   // Skip the double-check if there isn't enough of the round left for it.
-  if (s.verify && performance.now() - G.t0 > ROUND_MS - 15000) { s.verify = false; ui.status(nice(res.m) + ' · no time left to double-check'); }
+  if (s.verify && performance.now() - G.t0 > AI_MS - 15000) { s.verify = false; ui.status(nice(res.m) + ' · no time left to double-check'); }
   if (s.verify) {
     const checker = list.find(m => m.id.split('/')[0] !== res.m.id.split('/')[0]) || list.find(m => m !== res.m);
     if (checker) {
@@ -513,7 +523,8 @@ async function startRound() {
   G.t0 = performance.now();
   hBox.focus();
   G.tick = setInterval(() => { const c = $('#gClock'); if (c) c.textContent = secs(performance.now() - G.t0); }, 100);
-  const timeout = setTimeout(() => { if (G.human.ms == null) submitHuman(true); ctrl.abort(); }, ROUND_MS);
+  const timeout = setTimeout(() => { if (G.human.ms == null) submitHuman(true); }, ROUND_MS);   // your time limit
+  const aiTimeout = setTimeout(() => ctrl.abort(), AI_MS);                                     // the AI's (longer) limit
 
   // Questions with a right answer are a race: the first correct answer ends the round and wins.
   // A wrong answer doesn't end it (that side is out); if both are wrong it's a draw.
@@ -538,12 +549,13 @@ async function startRound() {
     setAiText(r.t); $('#aTime').textContent = '⏱ ' + secs(G.ai.ms) + (exact && !G.ai.ok ? ' ✗ not right' : ''); renderControls();
   }).catch(e => {
     if (G.ctrl !== ctrl || G.phase !== 'answering') return;
-    setAiStatus(e.name === 'AbortError' ? 'Ran out of time.' : friendly(e.message));
+    const why = e.name === 'AbortError' ? 'The AI ran out of time (2 minutes).' : friendly(e.message);
+    aBox.innerHTML = `<span class="aerr">${esc(why)}</span>`; setAiStatus('Couldn\'t answer');
     aBox.classList.remove('typing');
   }).finally(() => { if (G.ctrl === ctrl) { G.ai.done = true; check(); } });
 
   const first = await ended;
-  clearTimeout(timeout); clearInterval(G.tick);
+  clearTimeout(timeout); clearTimeout(aiTimeout); clearInterval(G.tick);
   if (G.ctrl !== ctrl) return;   // a new match started meanwhile
   G.phase = 'scoring';
   if (G.human.ms != null) { G.humanMs = Math.round(G.humanMs * .6 + G.human.ms * .4); store.set('humanMs', G.humanMs); }

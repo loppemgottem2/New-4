@@ -143,6 +143,7 @@ const EFFORT_SYS = {
 };
 
 function friendly(msg) {
+  if (/per.?day|daily|free-models-per-day/i.test(msg)) return 'Your free daily message limit on OpenRouter is used up. It resets daily, or add $10 of credit for about 1,000 free messages a day.';
   if (/provider returned error|upstream|overloaded|unavailable|502|503|timeout/i.test(msg)) return 'This free model is down or overloaded right now.';
   if (/rate.?limit|429|too many/i.test(msg)) return 'Free limit reached for this model. Wait a minute or try another.';
   if (/data policy|no endpoints/i.test(msg)) return 'Blocked by your OpenRouter privacy settings: allow free models at openrouter.ai/settings/privacy.';
