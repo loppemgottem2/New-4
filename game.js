@@ -69,10 +69,12 @@ const QUESTIONS = {
     { text: 'What is the largest planet in our solar system?', accept: ['jupiter'] }
   ],
   grammar: [
-    { text: 'Fix the grammar: "me and him goes to the store yesterday"' },
-    { text: 'Which is correct: "your welcome" or "you\'re welcome"?', accept: ['youre welcome'] },
+    { text: 'Fix the grammar: "me and him goes to the store yesterday"', accept: ['he and i went to the store yesterday', 'he and i went to the shop yesterday'], show: 'He and I went to the store yesterday.' },
+    { text: 'Which is correct: "your welcome" or "you\'re welcome"?', accept: ['youre welcome'], show: 'You\'re welcome' },
     { text: 'Which is correct: "could of" or "could have"?', accept: ['could have'] },
-    { text: 'Fix this sentence: "their going too the park tomorow"' },
+    { text: 'Fix this sentence: "their going too the park tomorow"', accept: ['theyre going to the park tomorrow', 'they are going to the park tomorrow'], show: 'They\'re going to the park tomorrow.' },
+    { text: 'Fix the grammar: "she don\'t like apples"', accept: ['she doesnt like apples', 'she does not like apples'], show: 'She doesn\'t like apples.' },
+    { text: 'Fix the grammar: "there is three cats outside"', accept: ['there are three cats outside', 'there are 3 cats outside'], show: 'There are three cats outside.' },
     { text: 'Which is correct: "fewer people" or "less people"?', accept: ['fewer people'] }
   ],
   riddle: [
@@ -131,7 +133,7 @@ function isCorrect(q, ans) {
   }
   return q.accept.some(a => norm.includes(' ' + a + ' '));
 }
-const rightAnswer = q => q.accept ? q.accept[0] : q.answer;
+const rightAnswer = q => q.show ?? (q.accept ? q.accept[0] : q.answer);
 
 /* ---------- AI control: settings picked per question ---------- */
 // d = how hard the question usually is for an AI (0 easy … 1 hard); task = routing category.
@@ -324,15 +326,6 @@ async function aiReferee(q, human, ai, answerer, signal) {
   return null;
 }
 
-// What the answers alone say, for questions with one right answer.
-function autoVote() {
-  const h = G.human.ok, a = G.ai.ok;
-  if (h == null) return null;
-  if (h && !a) return 'human';
-  if (a && !h) return 'ai';
-  return 'draw';
-}
-
 /* ---------- UI ---------- */
 const hBox = $('#hBox'), aBox = $('#aBox'), qCard = $('#qCard');
 const secs = ms => ms == null ? '' : (ms / 1000).toFixed(1) + 's';
@@ -398,9 +391,10 @@ new ResizeObserver(() => fitQuestion()).observe(qCard);
 
 function checkLines() {
   const q = G.q, h = G.human, a = G.ai;
+  const mark = x => x.ok ? '✓' : x.done && x.text ? '✗' : '–';
   let s = '';
-  if (h.ok != null) s += `<p class="qsub">Right answer: <b>${esc(String(rightAnswer(q)))}</b> · Human ${h.ok ? '✓' : '✗'} · AI ${a.ok ? '✓' : '✗'}</p>`;
-  if (h.ms != null && a.ms != null) {
+  if (q.answer !== undefined || q.accept) s += `<p class="qsub">Right answer: <b>${esc(String(rightAnswer(q)))}</b> · Human ${mark(h)} · AI ${mark(a)}</p>`;
+  else if (h.ms != null && a.ms != null) {
     const f = h.ms <= a.ms ? 'Human' : 'AI';
     s += `<p class="qsub">${f} was faster (${secs(Math.min(h.ms, a.ms))} vs ${secs(Math.max(h.ms, a.ms))})</p>`;
   } else if (a.ms == null) s += '<p class="qsub">The AI gave no answer in time.</p>';
@@ -449,7 +443,7 @@ async function startRound() {
   if (!state.models.length) { openSettings(); $('#modelStatus').textContent = 'Add your key and load models, then come back to play.'; return; }
   closeModels();
   G.round++; G.q = nextQuestion(); G.cur = settingsFor(G.q);
-  G.human = { text: '', ms: null, ok: null }; G.ai = { text: '', ms: null, ok: null, model: null };
+  G.human = { text: '', ms: null, ok: null, done: false }; G.ai = { text: '', ms: null, ok: null, done: false, model: null };
   G.vote = null; G.judgeP = null;
   resetSides();
   G.phase = 'countdown'; renderControls();
@@ -462,25 +456,50 @@ async function startRound() {
   G.tick = setInterval(() => { const c = $('#gClock'); if (c) c.textContent = secs(performance.now() - G.t0); }, 100);
   const timeout = setTimeout(() => { if (G.human.ms == null) submitHuman(true); ctrl.abort(); }, ROUND_MS);
 
-  const humanP = new Promise(res => { G.humanDone = res; });
-  const aiP = aiAnswer(G.q, G.cur, ctrl.signal, { text: setAiText, status: setAiStatus }).then(r => {
-    G.ai.ms = performance.now() - G.t0; G.ai.text = r.t; G.ai.model = r.m;
+  // Questions with a right answer are a race: the first correct answer ends the round and wins.
+  // A wrong answer doesn't end it (that side is out); if both are wrong it's a draw.
+  // Open questions wait for both answers, then go to the vote.
+  const exact = G.q.answer !== undefined || !!G.q.accept;
+  let endRound; const ended = new Promise(res => { endRound = res; });
+  const check = () => {
+    if (exact && G.human.ok) return endRound('human');
+    if (exact && G.ai.ok) return endRound('ai');
+    if (G.human.done && G.ai.done) endRound(null);
+  };
+  G.humanDone = () => {
+    G.human.done = true; G.human.ok = isCorrect(G.q, G.human.text);
+    if (exact && G.human.ms != null && !G.human.ok) $('#hTime').textContent += ' ✗ not right';
+    check();
+  };
+  aiAnswer(G.q, G.cur, ctrl.signal, { text: setAiText, status: setAiStatus }).then(r => {
+    if (G.ctrl !== ctrl || G.phase !== 'answering') return;
+    G.ai.ms = performance.now() - G.t0; G.ai.text = r.t; G.ai.model = r.m; G.ai.ok = isCorrect(G.q, r.t);
     const ms = r.draftMs;   // the model's own speed, without checks, lookups or council steps
     if (ms) G.speed[r.m.id] = Math.round(G.speed[r.m.id] ? G.speed[r.m.id] * .6 + ms * .4 : ms); store.set('speed', G.speed);
-    setAiText(r.t); $('#aTime').textContent = '⏱ ' + secs(G.ai.ms); renderControls();
+    setAiText(r.t); $('#aTime').textContent = '⏱ ' + secs(G.ai.ms) + (exact && !G.ai.ok ? ' ✗ not right' : ''); renderControls();
   }).catch(e => {
-    if (G.ctrl !== ctrl) return;
-    setAiStatus(e.name === 'AbortError' ? (G.phase === 'answering' ? 'Ran out of time.' : 'Stopped.') : friendly(e.message));
+    if (G.ctrl !== ctrl || G.phase !== 'answering') return;
+    setAiStatus(e.name === 'AbortError' ? 'Ran out of time.' : friendly(e.message));
     aBox.classList.remove('typing');
-  });
-  await Promise.all([humanP, aiP]);
+  }).finally(() => { if (G.ctrl === ctrl) { G.ai.done = true; check(); } });
+
+  const first = await ended;
   clearTimeout(timeout); clearInterval(G.tick);
   if (G.ctrl !== ctrl) return;   // a new match started meanwhile
-
-  G.human.ok = isCorrect(G.q, G.human.text); G.ai.ok = isCorrect(G.q, G.ai.text);
+  G.phase = 'scoring';
   if (G.human.ms != null) { G.humanMs = Math.round(G.humanMs * .6 + G.human.ms * .4); store.set('humanMs', G.humanMs); }
-  const auto = autoResult();
-  if (auto) { finishRound(auto.winner, checkLines() + `<p class="qsub">${auto.why}</p>`); return; }   // clear-cut: no vote needed
+  if (first === 'human' && !G.ai.done) { ctrl.abort(); aBox.classList.remove('typing'); setAiStatus('Stopped: Human got it right first.'); }
+  if (first === 'ai' && !G.human.done) {
+    hBox.disabled = true; $('#hDone').disabled = true; hBox.blur();
+    $('#hTime').textContent = 'too slow: the AI got it first';
+  }
+  if (exact) {
+    const why = first
+      ? `${sideName(first)} got it right first, in ${secs(G[first].ms)}, so the round ends.`
+      : 'Neither side got it right, so it\'s a draw.';
+    finishRound(first || 'draw', checkLines() + `<p class="qsub">${why}</p>`);
+    return;
+  }
   G.phase = 'voting'; renderControls(); renderVoting();
   const jc = new AbortController(); G.judgeCtrl = jc;
   G.judgeP = aiReferee(G.q, G.human, G.ai, G.ai.model, jc.signal);
@@ -502,28 +521,12 @@ async function castVote(v) {
   renderCard(checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b>. Waiting for the AI referee…</p>`);
   const ref = await G.judgeP;
   if (G.phase !== 'waiting') return;
-  const aiV = ref?.vote || autoVote() || 'draw';
+  const aiV = ref?.vote || 'draw';
   const winner = aiV === v ? v : 'draw';
   const refLine = ref
     ? `AI referee (${esc(nice(ref.model))}) voted <b>${sideName(aiV)}</b>${ref.reason ? ': “' + esc(ref.reason) + '”' : ''}`
     : `The AI referee was unavailable, so the answer check voted <b>${sideName(aiV)}</b>`;
   finishRound(winner, checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b> · ${refLine}</p>`, winner === 'draw' && aiV !== v ? 'Draw: you disagreed.' : null);
-}
-
-// Questions with one right answer settle themselves when the result is clear:
-// right beats wrong, and if both are right the faster side wins unless it was too close to call.
-const TIE_MS = 1000;
-function autoResult() {
-  const h = G.human, a = G.ai;
-  if (h.ok == null || (!h.ok && !a.ok)) return null;          // open question, or both wrong: vote
-  if (h.ok !== a.ok) {
-    const w = h.ok ? 'human' : 'ai';
-    return { winner: w, why: `Only ${sideName(w)} got it right, so no vote is needed.` };
-  }
-  const gap = Math.abs(h.ms - a.ms), tie = Math.max(TIE_MS, Math.min(h.ms, a.ms) * .1);
-  if (gap <= tie) return { winner: 'draw', why: `Both right, ${secs(gap)} apart: too close to call, so no vote is needed.` };
-  const w = h.ms < a.ms ? 'human' : 'ai';
-  return { winner: w, why: `Both right, and ${sideName(w)} was ${secs(gap)} faster, so no vote is needed.` };
 }
 
 function finishRound(winner, lines, verdict) {
