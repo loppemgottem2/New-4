@@ -155,7 +155,8 @@ function friendly(msg) {
 async function chat(model, messages, onDelta, signal, opts) {
   state.active.add(model.id); refreshModels();
   try { const t = await chatStream(model, messages, onDelta, signal, opts); setHealth(model.id, true); return t; }
-  catch (e) { if (e.name !== 'AbortError') setHealth(model.id, false, { err: friendly(e.message) }); throw e; }
+  // A rate limit or a busy provider is temporary, so it doesn't mark the model as broken.
+  catch (e) { if (e.name !== 'AbortError' && !/429|rate.?limit|too many|overloaded|temporarily/i.test(e.message)) setHealth(model.id, false, { err: friendly(e.message) }); throw e; }
   finally { state.active.delete(model.id); refreshModels(); }
 }
 

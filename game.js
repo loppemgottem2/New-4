@@ -234,6 +234,26 @@ async function runOne(m, msgs, s, signal, onText) {
   return clip(text);
 }
 
+/* Free models are often busy or rate-limited. Instead of giving up (which would hand the round
+   to the human, or end it as a draw), keep trying other models one at a time; if all are busy,
+   wait a moment and go round again, until just before the round's time runs out. */
+async function keepTrying(list, msgs, s, signal, ui, skip = new Set()) {
+  const deadline = G.t0 + ROUND_MS - 4000;
+  for (let pass = 0; performance.now() < deadline; pass++) {
+    for (const m of list.slice(0, 8)) {
+      if ((pass === 0 && skip.has(m)) || performance.now() > deadline) continue;
+      ui.status(nice(m) + ' is answering…');
+      try { const t = await runOne(m, msgs, s, signal, ui.text); if (t) return { m, t }; }
+      catch (e) { if (signal.aborted) throw e; ui.status(nice(m) + ' is busy, trying another…'); }
+    }
+    if (performance.now() > deadline - 2500) break;
+    ui.status('All models are busy, trying again…');
+    await wait(2500);
+    if (signal.aborted) throw abortError();
+  }
+  throw new Error('No model could answer in time');
+}
+
 async function aiAnswer(q, s, signal, ui) {
   const list = gameModels(s);
   if (!list.length) throw new Error('No models loaded');
@@ -254,15 +274,20 @@ async function aiAnswer(q, s, signal, ui) {
         if (leader < 0) leader = i;
         if (leader === i) ui.text(t);
       }).then(t => { if (!t) throw new Error('empty'); return { m, t }; })));
-    } catch { if (signal.aborted) throw abortError(); throw new Error('All racing models failed'); }
+    } catch { if (signal.aborted) throw abortError(); }
     finally { stopAll(); signal.removeEventListener('abort', stopAll); }
-    ui.text(res.t); ui.status(nice(res.m) + ' won the race');
+    if (res) { ui.text(res.t); ui.status(nice(res.m) + ' won the race'); }
+    else { ui.status('The racing models were busy, trying others…'); res = await keepTrying(list, msgs, s, signal, ui, new Set(picks)); ui.status(nice(res.m) + ' answered (racers were busy)'); }
   } else if (s.mode === 'council') {
     const picks = pickDiverse(list.slice(0, 6), 3);
     ui.status('Council: ' + picks.map(nice).join(', ') + ' are answering…');
     const answers = (await Promise.all(picks.map(m => runOne(m, msgs, s, signal).then(t => t && { m, t }).catch(() => null)))).filter(Boolean);
     if (signal.aborted) throw abortError();
-    if (!answers.length) throw new Error('The council models are unavailable');
+    if (!answers.length) {   // the whole council was busy: fall back to one model at a time
+      ui.status('The council was busy, trying others…');
+      res = await keepTrying(list, msgs, s, signal, ui, new Set(picks));
+      answers.push(res);
+    }
     const judge = list.find(m => m.reasoning && !picks.includes(m)) || answers[0].m;
     if (answers.length === 1) res = answers[0];
     else {
@@ -275,12 +300,7 @@ async function aiAnswer(q, s, signal, ui) {
     }
     ui.text(res.t); ui.status('Council of ' + answers.length + ', final by ' + nice(res.m));
   } else {
-    for (const m of list.slice(0, 4)) {
-      ui.status(nice(m) + ' is answering…');
-      try { const t = await runOne(m, msgs, s, signal, ui.text); if (t) { res = { m, t }; break; } }
-      catch (e) { if (signal.aborted) throw e; ui.status(nice(m) + ' was unavailable, switching…'); }
-    }
-    if (!res) throw new Error('No model could answer right now');
+    res = await keepTrying(list, msgs, s, signal, ui);
     ui.status(nice(res.m));
   }
 
