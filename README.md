@@ -1,6 +1,6 @@
 # Lion AI
 
-A minimalist, mobile-first AI chat app (installable PWA) that runs on free open models: DeepSeek (including the free DeepSeek V4 Flash), Qwen, Gemma and more.
+A minimalist, mobile-first AI chat app (installable PWA) that runs on free open models: DeepSeek (including the free DeepSeek V4 Flash), Qwen, Gemma, NVIDIA Nemotron and more. Every free chat model OpenRouter offers is loaded automatically, so new free models appear when you tap **Load models**.
 
 ## Features
 - **DeepSeek V4 Flash**: when OpenRouter offers its free version (`deepseek/deepseek-v4-flash-…:free`), Auto uses it first for every kind of prompt.

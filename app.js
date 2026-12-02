@@ -53,6 +53,7 @@ async function loadModels() {
     state.models = data
       .filter(m => !freeOnly || (m.pricing && +m.pricing.prompt === 0 && +m.pricing.completion === 0))
       .filter(m => !m.architecture || (m.architecture.output_modalities || ['text']).includes('text'))
+      .filter(m => !/embed|rerank|moderation/i.test(m.id))   // free non-chat models can't answer prompts
       .map(m => ({
         id: m.id, name: m.name || m.id, ctx: m.context_length || 0,
         reasoning: (m.supported_parameters || []).includes('reasoning'),
@@ -75,14 +76,14 @@ async function loadModels() {
 const FEATURED = /deepseek-v4(\.\d+)?-flash/i;
 const TASKS = {
   code:     { re: /\b(code|function|bug|error|python|javascript|typescript|java|rust|sql|regex|api|compile|script|html|css|react)\b|```/i,
-              prefer: ['coder', 'devstral', 'codestral', 'qwen3', 'deepseek', 'kimi', 'glm'] },
+              prefer: ['coder', 'deepseek-v4', 'devstral', 'codestral', 'qwen3', 'deepseek', 'kimi', 'glm', 'nemotron'] },
   math:     { re: /\b(prove|solve|equation|integral|derivative|probability|calculate|math|theorem|\d+\s*[\+\-\*\/\^]\s*\d+)\b/i,
-              prefer: ['r1', 'qwq', 'think', 'reason', 'deepseek', 'qwen3', 'phi'] },
+              prefer: ['r1', 'qwq', 'think', 'reason', 'deepseek', 'qwen3', 'nemotron', 'phi'] },
   research: { re: /\b(latest|news|research|sources?|compare|history of|who is|what happened|statistics|study)\b/i,
-              prefer: ['deepseek', 'qwen3', 'llama-4', 'gemini', 'glm', 'kimi', 'mistral'] },
+              prefer: ['deepseek', 'qwen3', 'gemma-4', 'llama-4', 'gemini', 'glm', 'kimi', 'mistral'] },
   creative: { re: /\b(story|poem|write|lyrics|essay|creative|joke|email|caption)\b/i,
-              prefer: ['llama', 'mistral', 'gemma', 'deepseek-chat', 'kimi', 'hermes'] },
-  general:  { re: /./, prefer: ['deepseek', 'qwen3', 'llama', 'gemma', 'mistral', 'glm', 'gpt-oss'] }
+              prefer: ['gemma-4', 'llama', 'mistral', 'gemma', 'deepseek', 'kimi', 'hermes'] },
+  general:  { re: /./, prefer: ['deepseek', 'qwen3', 'gemma-4', 'nemotron', 'llama', 'gemma', 'mistral', 'glm', 'gpt-oss'] }
 };
 
 function classify(prompt) {
@@ -449,7 +450,8 @@ const COMPANIES = {
   'anthropic': 'Anthropic', 'cohere': 'Cohere', 'amazon': 'Amazon', 'ibm-granite': 'IBM', 'arcee-ai': 'Arcee AI',
   'agentica-org': 'Agentica', 'shisa-ai': 'Shisa AI', 'moonshot': 'Moonshot AI', 'liquid': 'Liquid AI',
   'allenai': 'Allen AI', 'inclusionai': 'inclusionAI', 'meituan': 'Meituan', 'stepfun-ai': 'StepFun',
-  'bytedance': 'ByteDance', 'rekaai': 'Reka', 'openrouter': 'OpenRouter', 'mistral': 'Mistral AI'
+  'bytedance': 'ByteDance', 'rekaai': 'Reka', 'openrouter': 'OpenRouter', 'mistral': 'Mistral AI',
+  'stealth': 'Stealth (unnamed lab)', 'recursive': 'Recursive', 'ling': 'inclusionAI'
 };
 const TASK_NAME = { code: 'coding', math: 'math & logic', research: 'research', creative: 'writing', general: 'general' };
 const MODE_INFO = {
