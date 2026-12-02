@@ -330,8 +330,7 @@ function autoVote() {
   if (h == null) return null;
   if (h && !a) return 'human';
   if (a && !h) return 'ai';
-  if (!h && !a) return 'draw';
-  return G.human.ms <= G.ai.ms ? 'human' : 'ai';
+  return 'draw';
 }
 
 /* ---------- UI ---------- */
@@ -362,10 +361,40 @@ function renderCard(extra = '') {
     const w = G.score.human > G.score.ai ? 'You win the match!' : 'The AI wins the match!';
     qCard.innerHTML = `${head}<h2>${w}</h2><p class="qsub">Final score: Human ${G.score.human} – ${G.score.ai} AI</p>${extra}<button class="primary" id="gAgain">Play again</button>`;
   } else {
-    qCard.innerHTML = `${head}<p class="qtext">${esc(q.text)}</p>` +
+    // Words in quotes are highlighted so they're easy to spot; sums and short quotes never break across lines.
+    const text = q.text.split(/("[^"]+")/).map((p, i) => i % 2
+      ? `<span class="qq${p.length <= 16 ? ' nw' : ''}">${esc(p)}</span>`
+      : esc(p).replace(/[$]?\d[\d.,]*(?:\s*[+\-−×÷*\/=]\s*[$]?\d[\d.,]*)+/g, m => `<span class="nw">${m}</span>`)).join('');
+    qCard.innerHTML = `${head}<div class="qtext"><span>${text}</span></div>` +
       (G.phase === 'answering' ? `<div class="clock" id="gClock">0.0s</div>` : '') + extra;
   }
+  qCard.classList.toggle('asking', !!q && !['idle', 'countdown', 'over'].includes(G.phase));
+  fitQuestion();
 }
+
+// Size the question so it reads well: as few, wide lines as possible. It uses the largest size that
+// fits on 1 line; if that would be too small to read comfortably, it allows 2 lines, then 3, and so on.
+const MAX_FONT = 60;
+function fitQuestion() {
+  const box = qCard.querySelector('.qtext'); if (!box) return;
+  const span = box.firstElementChild;
+  const ok = (px, maxLines) => {
+    box.style.fontSize = px + 'px';
+    if (box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) return false;
+    return Math.round(span.getBoundingClientRect().height / (px * 1.22)) <= maxLines;
+  };
+  const largest = maxLines => {
+    let lo = 14, hi = MAX_FONT + 1;
+    if (!ok(lo, maxLines)) return 0;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ok(mid, maxLines)) lo = mid; else hi = mid; }
+    return lo;
+  };
+  const readable = Math.max(22, Math.min(34, box.clientWidth / 11));   // comfortable size for this box width
+  let size = 0;
+  for (let n = 1; n <= 6 && !size; n++) { const f = largest(n); if (f >= readable) size = f; }
+  box.style.fontSize = (size || largest(99) || 14) + 'px';
+}
+new ResizeObserver(() => fitQuestion()).observe(qCard);
 
 function checkLines() {
   const q = G.q, h = G.human, a = G.ai;
@@ -450,6 +479,8 @@ async function startRound() {
 
   G.human.ok = isCorrect(G.q, G.human.text); G.ai.ok = isCorrect(G.q, G.ai.text);
   if (G.human.ms != null) { G.humanMs = Math.round(G.humanMs * .6 + G.human.ms * .4); store.set('humanMs', G.humanMs); }
+  const auto = autoResult();
+  if (auto) { finishRound(auto.winner, checkLines() + `<p class="qsub">${auto.why}</p>`); return; }   // clear-cut: no vote needed
   G.phase = 'voting'; renderControls(); renderVoting();
   const jc = new AbortController(); G.judgeCtrl = jc;
   G.judgeP = aiReferee(G.q, G.human, G.ai, G.ai.model, jc.signal);
@@ -473,15 +504,32 @@ async function castVote(v) {
   if (G.phase !== 'waiting') return;
   const aiV = ref?.vote || autoVote() || 'draw';
   const winner = aiV === v ? v : 'draw';
-  if (winner !== 'draw') { G.score[winner]++; $(winner === 'human' ? '#hSide' : '#aSide').classList.add('win'); }
-  renderScores();
   const refLine = ref
     ? `AI referee (${esc(nice(ref.model))}) voted <b>${sideName(aiV)}</b>${ref.reason ? ': “' + esc(ref.reason) + '”' : ''}`
     : `The AI referee was unavailable, so the answer check voted <b>${sideName(aiV)}</b>`;
-  const verdict = winner === 'draw'
-    ? (aiV !== v ? 'Draw: you disagreed.' : 'Draw!')
-    : `Point to ${sideName(winner)}!`;
-  const lines = checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b> · ${refLine}</p><p class="verdict-line">${verdict}</p>`;
+  finishRound(winner, checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b> · ${refLine}</p>`, winner === 'draw' && aiV !== v ? 'Draw: you disagreed.' : null);
+}
+
+// Questions with one right answer settle themselves when the result is clear:
+// right beats wrong, and if both are right the faster side wins unless it was too close to call.
+const TIE_MS = 1000;
+function autoResult() {
+  const h = G.human, a = G.ai;
+  if (h.ok == null || (!h.ok && !a.ok)) return null;          // open question, or both wrong: vote
+  if (h.ok !== a.ok) {
+    const w = h.ok ? 'human' : 'ai';
+    return { winner: w, why: `Only ${sideName(w)} got it right, so no vote is needed.` };
+  }
+  const gap = Math.abs(h.ms - a.ms), tie = Math.max(TIE_MS, Math.min(h.ms, a.ms) * .1);
+  if (gap <= tie) return { winner: 'draw', why: `Both right, ${secs(gap)} apart: too close to call, so no vote is needed.` };
+  const w = h.ms < a.ms ? 'human' : 'ai';
+  return { winner: w, why: `Both right, and ${sideName(w)} was ${secs(gap)} faster, so no vote is needed.` };
+}
+
+function finishRound(winner, lines, verdict) {
+  if (winner !== 'draw') { G.score[winner]++; $(winner === 'human' ? '#hSide' : '#aSide').classList.add('win'); }
+  renderScores();
+  lines += `<p class="verdict-line">${verdict || (winner === 'draw' ? 'Draw!' : `Point to ${sideName(winner)}!`)}</p>`;
   if (G.score.human >= WIN_AT || G.score.ai >= WIN_AT) { G.phase = 'over'; renderCard(lines); }
   else { G.phase = 'result'; renderCard(lines + '<button class="primary" id="gNext">Next round</button>'); }
   renderControls();
