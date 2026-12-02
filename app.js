@@ -152,16 +152,18 @@ function friendly(msg) {
   return msg;
 }
 
-async function chat(model, messages, onDelta, signal) {
+async function chat(model, messages, onDelta, signal, opts) {
   state.active.add(model.id); refreshModels();
-  try { const t = await chatStream(model, messages, onDelta, signal); setHealth(model.id, true); return t; }
+  try { const t = await chatStream(model, messages, onDelta, signal, opts); setHealth(model.id, true); return t; }
   catch (e) { if (e.name !== 'AbortError') setHealth(model.id, false, { err: friendly(e.message) }); throw e; }
   finally { state.active.delete(model.id); refreshModels(); }
 }
 
-async function chatStream(model, messages, onDelta, signal) {
+// opts (used by the game): { effort, max_tokens } override the chat settings for one call.
+async function chatStream(model, messages, onDelta, signal, opts = {}) {
   const body = { model: model.id, messages, stream: true };
-  if (model.reasoning) body.reasoning = { effort: state.effort };
+  if (model.reasoning) body.reasoning = { effort: opts.effort || state.effort };
+  if (opts.max_tokens) body.max_tokens = opts.max_tokens;
   const r = await fetch(baseUrl() + '/chat/completions', { method: 'POST', headers: headers(), body: JSON.stringify(body), signal });
   if (!r.ok) {
     let msg = 'HTTP ' + r.status;
@@ -412,6 +414,7 @@ $('#research').addEventListener('click', e => {
 document.querySelectorAll('.suggest button').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.p; grow(); input.focus(); }));
 
 $('#newChat').addEventListener('click', () => {
+  if (document.body.classList.contains('game-on')) { newMatch(); return; }   // in the game, + starts a new match
   state.busy?.abort(); state.history = []; store.set('history', []);
   location.reload();
 });

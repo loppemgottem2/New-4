@@ -2,7 +2,15 @@
 
 A minimalist, mobile-first AI chat app (installable PWA) that runs on free open models: DeepSeek, Qwen, Gemma, NVIDIA Nemotron and more. Every free chat model OpenRouter offers is loaded automatically, so new free models appear when you tap **Load models**.
 
-## Features
+## Human vs AI game (opens first)
+- **You against an AI, first to 5 points.** A question appears in the middle. You type your answer on the green **Human** side while an AI answers on the blue **AI** side (you can't type there). Each answer is limited to 300 characters.
+- **Questions** are quick and fun: simple math, trivia, riddles, and things AIs are bad at, such as counting letters, spelling words backwards, trick questions, and typing a message that sounds like a real person.
+- **Scoring:** you and an AI referee each vote for the round's winner. If you agree, that side gets the point; if you disagree, it's a draw. When both answers are equally good, the faster one wins, and both answer times are shown.
+- **AI control ON:** for each question the AI picks the mode (Auto, Race where 3 fast models race, or Council), the thinking level, Verify, Research and the model (the best fit, the fastest, or both), and the bottom bar shows what it picked and why.
+- **AI control OFF:** you set those yourself and can pick the model.
+- The chat app is still there: tap the chat bubble at the top to switch, and the game controller icon to switch back. **+** starts a new match in the game or a new chat in the chat.
+
+## Chat features
 - **DeepSeek V4 Flash**: whenever it is in your model list, Auto uses it first for every kind of prompt. Its free version was removed from OpenRouter, so to use it untick **Free models only** in Settings and add a little credit on OpenRouter (it is one of the cheapest models).
 - **Auto routing**: detects the kind of prompt (code, math, research, creative, general) and picks the best-fitting model, with automatic fallback if one is busy.
 - **Thinking levels**: Low / Med / High change the model choice, the reasoning effort sent to reasoning models, and the answer style. Model reasoning is shown in a collapsible block.

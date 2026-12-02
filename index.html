@@ -20,9 +20,12 @@
         <span class="brand"><img src="icon.svg" alt=""><span>Lion AI</span><svg class="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></span>
         <span id="modelLine">Tap to see models</span>
       </button>
+      <div class="hbtns">
+      <button class="icon-btn" id="viewBtn" aria-label="Switch to chat"></button>
       <button class="icon-btn" id="openSettings" aria-label="Settings">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
+      </div>
     </header>
 
     <div class="stage">
@@ -37,6 +40,32 @@
         </div>
       </div>
     </main>
+    <section id="game" hidden aria-label="Human vs AI game">
+      <div class="arena">
+        <div class="side human" id="hSide">
+          <div class="shead"><span class="avatar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.4 2.4 2 4 2s3-.6 4-2"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="3"/></svg></span><b>Human</b><span class="pts" id="hScore">0</span></div>
+          <textarea class="box" id="hBox" maxlength="300" placeholder="Your answer goes here" enterkeyhint="done" disabled></textarea>
+          <div class="sfoot"><span id="hCount">0/300</span><span id="hTime"></span><button class="primary" id="hDone" disabled>Done</button></div>
+        </div>
+        <div class="qcard" id="qCard"></div>
+        <div class="side ai" id="aSide">
+          <div class="shead"><span class="avatar"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V4.5M12 4.5h.01M2.5 13v2M21.5 13v2"/><path d="M9.5 13h.01M14.5 13h.01" stroke-width="3"/><path d="M10 16.5h4"/></svg></span><b>AI</b><span class="pts" id="aScore">0</span></div>
+          <div class="box" id="aBox" aria-readonly="true" aria-live="polite"></div>
+          <div class="sfoot"><span id="aCount">0/300</span><span id="aTime"></span><span id="aStatus"></span></div>
+        </div>
+      </div>
+      <div class="gfoot">
+        <div class="controls gctl" id="gCtl">
+          <button class="chip aictl" id="aiCtl" aria-pressed="true">AI control: ON</button>
+          <div class="seg" id="gMode"><button data-v="auto">Auto</button><button data-v="race">Race</button><button data-v="council">Council</button></div>
+          <div class="seg" id="gEffort"><button data-v="low">Low</button><button data-v="medium">Med</button><button data-v="high">High</button></div>
+          <button class="chip" id="gVerify" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>Verify</button>
+          <button class="chip" id="gResearch" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Research</button>
+          <select id="gModel" aria-label="Model"></select>
+        </div>
+        <p class="hint" id="gWhy"></p>
+      </div>
+    </section>
     <section id="models" hidden aria-label="Models">
       <div id="plan"></div>
       <div class="mhead">
@@ -92,10 +121,11 @@
       <label class="row"><input type="checkbox" id="freeOnly" checked> Free models only</label>
       <button class="primary" id="loadModels">Load models</button>
       <p class="hint" id="modelStatus"></p>
-      <p class="hint">Version 2.2</p>
+      <p class="hint">Version 3.0</p>
     </div>
   </div>
 
   <script src="app.js"></script>
+  <script src="game.js"></script>
 </body>
 </html>

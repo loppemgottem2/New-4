@@ -1,0 +1,506 @@
+'use strict';
+/* Human vs AI — a race game on top of Lion AI's model routing.
+   Each round shows one question. The human types an answer while an AI answers at the same time.
+   Then the human and an AI referee each vote for the winner: if they agree, that side scores;
+   if they disagree, the round is a draw. With equally good answers, the faster side wins. First to 5.
+   With AI control on, the AI picks mode, thinking level, Verify, Research and the model per question. */
+
+const LIMIT = 300, WIN_AT = 5, ROUND_MS = 60000;
+const G = {
+  score: { human: 0, ai: 0 },
+  round: 0,
+  phase: 'idle',             // idle | countdown | answering | voting | waiting | result | over
+  q: null, lastKind: null, used: new Set(),
+  human: null, ai: null,     // { text, ms, ok }
+  aiCtl: store.get('aiCtl', true),
+  manual: { mode: 'auto', effort: 'medium', verify: false, research: false, model: 'auto', ...store.get('gManual', {}) },
+  cur: null,                 // settings used for the current question
+  speed: store.get('speed', {}),   // model id -> typical answer time in the game (ms)
+  ctrl: null, t0: 0, tick: null, humanDone: null, judgeP: null, vote: null
+};
+
+/* ---------- questions ---------- */
+const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pickOne = a => a[Math.floor(Math.random() * a.length)];
+const LONG_WORDS = ['strawberry', 'banana', 'bookkeeper', 'mississippi', 'raspberry', 'committee', 'balloon', 'coffee', 'assessment', 'parallel', 'pepper', 'cheese', 'bubble', 'tennessee', 'address'];
+const SHORT_WORDS = ['planet', 'garden', 'monkey', 'pencil', 'silver', 'rocket', 'window', 'turtle', 'orange', 'basket', 'candle', 'marble'];
+const SENTENCES = ['The quick brown fox jumps over the lazy dog', 'I really think we should order pizza tonight', 'My cat sat on the warm laptop again today',
+  'Can you believe it is already almost December', 'She sells sea shells by the sea shore'];
+
+const QUESTIONS = {
+  math: [
+    () => { const a = rnd(12, 89), b = rnd(12, 89); return { text: `What is ${a} + ${b}?`, answer: a + b }; },
+    () => { const a = rnd(3, 12), b = rnd(3, 12); return { text: `What is ${a} × ${b}?`, answer: a * b }; },
+    () => { const a = rnd(60, 150), b = rnd(11, 59); return { text: `What is ${a} − ${b}?`, answer: a - b }; },
+    () => { const a = rnd(2, 9), b = rnd(2, 9), c = rnd(2, 9); return { text: `What is ${a} + ${b} × ${c}?`, answer: a + b * c }; },
+    () => { const n = 2 * rnd(11, 60); return { text: `What is half of ${n}?`, answer: n / 2 }; }
+  ],
+  count: [
+    () => {
+      const w = pickOne(LONG_WORDS), c = {};
+      for (const ch of w) c[ch] = (c[ch] || 0) + 1;
+      const l = pickOne(Object.keys(c).filter(k => c[k] > 1));
+      return { text: `How many times does the letter "${l}" appear in "${w}"?`, answer: c[l] };
+    },
+    () => { const s = pickOne(SENTENCES); return { text: `How many words are in this sentence: "${s}"?`, answer: s.split(' ').length }; }
+  ],
+  spell: [
+    () => { const w = pickOne(SHORT_WORDS); return { text: `Type the word "${w}" backwards.`, answer: [...w].reverse().join(''), check: 'token' }; },
+    () => { const i = rnd(1, 20), n = rnd(2, 4); return { text: `Which letter comes ${n} letters after "${String.fromCharCode(97 + i)}" in the alphabet?`, answer: String.fromCharCode(97 + i + n), check: 'token' }; }
+  ],
+  trick: [
+    () => {
+      const [a, b] = pickOne([[9.11, 9.9], [3.45, 3.5], [7.08, 7.8], [2.19, 2.2], [5.25, 5.3]]);
+      const [x, y] = Math.random() < .5 ? [a, b] : [b, a];
+      return { text: `Which number is bigger: ${x} or ${y}?`, answer: Math.max(a, b), check: 'first' };
+    },
+    () => ({ text: 'A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How many cents does the ball cost?', answer: 5 }),
+    () => ({ text: 'If you are running a race and pass the person in 2nd place, what place are you in now?', answer: 2, check: 'first' })
+  ],
+  trivia: [
+    { text: 'What is the capital of Australia?', accept: ['canberra'] },
+    { text: 'How many planets are in our solar system?', answer: 8 },
+    { text: 'What is the chemical symbol for gold?', accept: ['au'] },
+    { text: 'How many sides does a hexagon have?', answer: 6 },
+    { text: 'Which ocean is the largest?', accept: ['pacific'] },
+    { text: 'Who painted the Mona Lisa?', accept: ['da vinci', 'leonardo'] },
+    { text: 'How many legs does a spider have?', answer: 8 },
+    { text: 'What is the largest planet in our solar system?', accept: ['jupiter'] }
+  ],
+  riddle: [
+    { text: 'What has keys but can\'t open locks?', accept: ['piano', 'keyboard'] },
+    { text: 'What gets wetter the more it dries?', accept: ['towel'] },
+    { text: 'What has hands but can\'t clap?', accept: ['clock', 'watch'] },
+    { text: 'What has to be broken before you can use it?', accept: ['egg'] },
+    { text: 'I\'m tall when I\'m young and short when I\'m old. What am I?', accept: ['candle'] }
+  ],
+  human: [
+    { text: 'Text a friend that you\'ll be 10 minutes late. Make it sound like a real human typed it.' },
+    { text: 'Reply like a real person to this text: "u up?"' },
+    { text: 'Describe your breakfast in one casual sentence, the way a real person would type it.' },
+    { text: 'Give a one-line excuse for missing homework that sounds human, not robotic.' },
+    { text: 'Your friend posts "I GOT THE JOB!!" in the group chat. Type your reply.' },
+    { text: 'Complain about Mondays in one sentence, like you\'re texting.' }
+  ],
+  quick: [
+    { text: 'Name 3 animals that start with the letter B.' },
+    { text: 'Invent a funny name for a pet goldfish.' },
+    { text: 'Name 3 fruits that are red.' },
+    { text: 'Give a word that rhymes with "cat" and a word that rhymes with "dog".' }
+  ]
+};
+const KIND_NAME = { math: 'Quick math', count: 'Counting', spell: 'Spelling trick', trick: 'Trick question', trivia: 'Trivia', riddle: 'Riddle', human: 'Sound human', quick: 'Quick fun' };
+
+function nextQuestion() {
+  const kinds = Object.keys(QUESTIONS).filter(k => k !== G.lastKind);
+  for (let tries = 0; tries < 20; tries++) {
+    const kind = pickOne(kinds), item = pickOne(QUESTIONS[kind]);
+    const q = { kind, ...(typeof item === 'function' ? item() : item) };
+    if (G.used.has(q.text) && tries < 19) continue;
+    G.used.add(q.text); G.lastKind = kind;
+    return q;
+  }
+}
+
+/* ---------- checking answers that have one right answer ---------- */
+const WORDNUM = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, first: 1, second: 2, third: 3 };
+function numbersIn(s) {
+  s = s.toLowerCase().replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third)\b/g, w => WORDNUM[w]).replace(/(\d),(\d{3})/g, '$1$2');
+  return (s.match(/-?\d+(\.\d+)?/g) || []).map(Number);
+}
+// true / false when the question has a right answer, null when it has to be judged.
+function isCorrect(q, ans) {
+  if (q.answer === undefined && !q.accept) return null;
+  if (!ans || !ans.trim()) return false;
+  if (typeof q.answer === 'number') {
+    const n = numbersIn(ans);
+    return !!n.length && (q.check === 'first' ? n[0] : n[n.length - 1]) === q.answer;
+  }
+  const norm = ' ' + ans.toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  if (q.check === 'token') {
+    if (q.answer.length === 1) { const t = norm.trim().split(' ').filter(x => x.length === 1); return t[t.length - 1] === q.answer; }
+    return norm.includes(' ' + q.answer + ' ');
+  }
+  return q.accept.some(a => norm.includes(' ' + a + ' '));
+}
+const rightAnswer = q => q.accept ? q.accept[0] : q.answer;
+
+/* ---------- AI control: settings picked per question ---------- */
+const AUTO = {
+  math:   { mode: 'race',    effort: 'low',    verify: false, research: false, pick: 'fast', task: 'math',     why: 'quick sum, so 3 fast models race and the first answer counts' },
+  count:  { mode: 'auto',    effort: 'high',   verify: true,  research: false, pick: 'best', task: 'math',     why: 'counting letters and words trips AIs up, so it thinks hard and double-checks' },
+  spell:  { mode: 'auto',    effort: 'medium', verify: true,  research: false, pick: 'best', task: 'math',     why: 'AIs read words in chunks, so spelling tricks get a double-check' },
+  trick:  { mode: 'council', effort: 'medium', verify: false, research: false, pick: 'best', task: 'math',     why: 'a classic AI trap, so 3 models answer and a judge settles it' },
+  trivia: { mode: 'auto',    effort: 'low',    verify: false, research: true,  pick: 'fast', task: 'research', why: 'a fact question, so it checks Wikipedia and answers fast' },
+  riddle: { mode: 'council', effort: 'medium', verify: false, research: false, pick: 'best', task: 'general',  why: 'riddles need lateral thinking, so a council of 3 models decides' },
+  human:  { mode: 'auto',    effort: 'low',    verify: false, research: false, pick: 'both', task: 'creative', why: 'sounding human needs a quick, casual reply, not deep thinking' },
+  quick:  { mode: 'race',    effort: 'low',    verify: false, research: false, pick: 'fast', task: 'creative', why: 'a quick fun one, so fast models race' }
+};
+function settingsFor(q) {
+  const a = AUTO[q.kind];
+  return G.aiCtl ? { ...a, model: 'auto' } : { ...G.manual, pick: 'best', task: a.task, why: 'you are in control' };
+}
+
+const speedOf = id => G.speed[id] ?? health(id)?.ms ?? 8000;
+// Models in the order to try them: best fit, quickest, or the best of the quick half.
+function gameModels(s) {
+  let ranked = rankModels(s.task, s.effort);
+  const working = ranked.filter(m => health(m.id)?.ok !== false);
+  if (working.length) ranked = working;
+  if (s.model && s.model !== 'auto') {
+    const m = state.models.find(x => x.id === s.model);
+    return m ? [m, ...ranked.filter(x => x !== m)] : ranked;
+  }
+  const top = ranked.slice(0, 8);
+  if (s.pick === 'fast') top.sort((a, b) => speedOf(a.id) - speedOf(b.id));
+  if (s.pick === 'both') {
+    const quick = new Set([...top].sort((a, b) => speedOf(a.id) - speedOf(b.id)).slice(0, 4));
+    top.sort((a, b) => quick.has(b) - quick.has(a));
+  }
+  return [...top, ...ranked.slice(8)];
+}
+
+/* ---------- the AI's answer ---------- */
+const clip = t => (t || '').replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, '').trim().slice(0, LIMIT);
+const abortError = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
+
+function gameSys(q, s, sources) {
+  let t = 'You are playing a fast quiz game against a human. Answer as well and as quickly as you can. Your whole reply must be under 300 characters. ';
+  t += q.kind === 'human'
+    ? 'Write exactly what a real person would type: casual and natural, maybe lowercase or a small typo. Never sound like an AI. Output only the message itself, no quotes.'
+    : 'Reply with only the answer, no preamble.';
+  if (s.effort === 'high') t += ' Check your answer carefully before replying.';
+  if (sources?.length) t += '\n\nFacts that may help:\n' + sources.map(x => `${x.title}: ${x.text.slice(0, 500)}`).join('\n');
+  return t;
+}
+
+// One model, streamed; stops early once the answer passes the character limit.
+async function runOne(m, msgs, s, signal, onText) {
+  const inner = new AbortController(), relay = () => inner.abort();
+  if (signal.aborted) throw abortError();
+  signal.addEventListener('abort', relay);
+  let text = '';
+  try {
+    text = await chat(m, msgs, t => { text = t; onText?.(clip(t)); if (t.length > LIMIT + 40) inner.abort(); }, inner.signal,
+      { effort: s.effort, max_tokens: m.reasoning ? undefined : 220 });
+  } catch (e) {
+    if (!(e.name === 'AbortError' && !signal.aborted && text)) throw e;   // our own early stop keeps the text
+  } finally { signal.removeEventListener('abort', relay); }
+  return clip(text);
+}
+
+async function aiAnswer(q, s, signal, ui) {
+  const list = gameModels(s);
+  if (!list.length) throw new Error('No models loaded');
+  let sources = [];
+  if (s.research) { ui.status('Looking it up on Wikipedia…'); sources = (await research(q.text)).slice(0, 3); }
+  const msgs = [{ role: 'system', content: gameSys(q, s, sources) }, { role: 'user', content: q.text }];
+  let res = null;
+
+  if (s.mode === 'race') {
+    const picks = pickDiverse(list.slice(0, 6), 3), ctrls = picks.map(() => new AbortController());
+    const stopAll = () => ctrls.forEach(c => c.abort());
+    signal.addEventListener('abort', stopAll);
+    ui.status('Racing ' + picks.map(nice).join(', '));
+    let leader = -1;
+    try {
+      res = await Promise.any(picks.map((m, i) => runOne(m, msgs, s, ctrls[i].signal, t => {
+        if (leader < 0) leader = i;
+        if (leader === i) ui.text(t);
+      }).then(t => { if (!t) throw new Error('empty'); return { m, t }; })));
+    } catch { if (signal.aborted) throw abortError(); throw new Error('All racing models failed'); }
+    finally { stopAll(); signal.removeEventListener('abort', stopAll); }
+    ui.text(res.t); ui.status(nice(res.m) + ' won the race');
+  } else if (s.mode === 'council') {
+    const picks = pickDiverse(list.slice(0, 6), 3);
+    ui.status('Council: ' + picks.map(nice).join(', ') + ' are answering…');
+    const answers = (await Promise.all(picks.map(m => runOne(m, msgs, s, signal).then(t => t && { m, t }).catch(() => null)))).filter(Boolean);
+    if (signal.aborted) throw abortError();
+    if (!answers.length) throw new Error('The council models are unavailable');
+    const judge = list.find(m => m.reasoning && !picks.includes(m)) || answers[0].m;
+    if (answers.length === 1) res = answers[0];
+    else {
+      ui.status(nice(judge) + ' is judging the council…');
+      const t = await runOne(judge, [
+        { role: 'system', content: gameSys(q, s) + ' You chair a council of AI models: compare their answers, keep what is right and give the single best final answer.' },
+        { role: 'user', content: `Question: ${q.text}\n\n` + answers.map((a, i) => `Answer ${i + 1}: ${a.t}`).join('\n') }
+      ], s, signal, ui.text).catch(e => { if (signal.aborted) throw e; return ''; });
+      res = t ? { m: judge, t } : answers[0];
+    }
+    ui.text(res.t); ui.status('Council of ' + answers.length + ', final by ' + nice(res.m));
+  } else {
+    for (const m of list.slice(0, 4)) {
+      ui.status(nice(m) + ' is answering…');
+      try { const t = await runOne(m, msgs, s, signal, ui.text); if (t) { res = { m, t }; break; } }
+      catch (e) { if (signal.aborted) throw e; ui.status(nice(m) + ' was unavailable, switching…'); }
+    }
+    if (!res) throw new Error('No model could answer right now');
+    ui.status(nice(res.m));
+  }
+
+  if (s.verify) {
+    const checker = list.find(m => m.id.split('/')[0] !== res.m.id.split('/')[0]) || list.find(m => m !== res.m);
+    if (checker) {
+      ui.status(nice(checker) + ' is double-checking…');
+      try {
+        const r = await runOne(checker, [
+          { role: 'system', content: 'You check answers in a fast quiz game. If the answer is correct, reply with exactly APPROVED. If it is wrong, reply with only the corrected answer, under 300 characters.' },
+          { role: 'user', content: `Question: ${q.text}\nAnswer: ${res.t}` }
+        ], { ...s, effort: 'medium' }, signal);
+        if (r && !/^\W*APPROVED\b/i.test(r)) { res = { m: res.m, t: r, fixedBy: checker }; ui.text(r); ui.status(nice(res.m) + ' · fixed by ' + nice(checker)); }
+        else ui.status(nice(res.m) + ' · verified by ' + nice(checker));
+      } catch (e) { if (signal.aborted) throw e; }
+    }
+  }
+  return res;
+}
+
+/* ---------- the AI referee ---------- */
+async function aiReferee(q, human, ai, answerer, signal) {
+  const pool = rankModels('general', 'medium').filter(m => health(m.id)?.ok !== false);
+  const order = [...pool.filter(m => m.id !== answerer?.id), ...pool.filter(m => m.id === answerer?.id)].slice(0, 3);
+  const sec = ms => ms == null ? 'no answer' : (ms / 1000).toFixed(1) + 's';
+  const prompt = `Question: ${q.text}\n` + (q.answer !== undefined || q.accept ? `Right answer: ${rightAnswer(q)}\n` : '') +
+    `HUMAN answered in ${sec(human.ms)}: "${human.text || '(nothing)'}"\nAI answered in ${sec(ai.ms)}: "${ai.text || '(nothing)'}"\n\n` +
+    'Rules: the better answer wins. When there is a right answer, a correct answer beats a wrong one. ' +
+    (q.kind === 'human' ? 'For this question, the answer that sounds more like a real person typing wins. ' : '') +
+    'If both answers are equally good, the faster one wins. If both are wrong or empty, it is a draw. Be fair, do not favour the AI.\n' +
+    'Reply with JSON only: {"winner":"human"|"ai"|"draw","reason":"one short sentence"}';
+  for (const m of order) {
+    try {
+      const t = await chat(m, [{ role: 'system', content: 'You are the fair referee of a Human vs AI quiz game.' }, { role: 'user', content: prompt }],
+        () => {}, signal, { effort: 'low', max_tokens: m.reasoning ? undefined : 150 });
+      const w = (t.match(/"winner"\s*:\s*"(human|ai|draw)"/i) || t.match(/\b(human|ai|draw)\b/i))?.[1]?.toLowerCase();
+      if (w) return { vote: w, reason: t.match(/"reason"\s*:\s*"([^"]*)"/i)?.[1] || '', model: m };
+    } catch (e) { if (signal.aborted) return null; }
+  }
+  return null;
+}
+
+// What the answers alone say, for questions with one right answer.
+function autoVote() {
+  const h = G.human.ok, a = G.ai.ok;
+  if (h == null) return null;
+  if (h && !a) return 'human';
+  if (a && !h) return 'ai';
+  if (!h && !a) return 'draw';
+  return G.human.ms <= G.ai.ms ? 'human' : 'ai';
+}
+
+/* ---------- UI ---------- */
+const hBox = $('#hBox'), aBox = $('#aBox'), qCard = $('#qCard');
+const secs = ms => ms == null ? '' : (ms / 1000).toFixed(1) + 's';
+const sideName = w => w === 'human' ? 'Human' : w === 'ai' ? 'AI' : 'Draw';
+
+function setAiText(t) {
+  aBox.textContent = t; aBox.classList.toggle('typing', G.phase === 'answering' && G.ai?.ms == null);
+  $('#aCount').textContent = t.length + '/' + LIMIT;
+}
+const setAiStatus = t => { $('#aStatus').textContent = t; };
+
+function renderScores() {
+  $('#hScore').textContent = G.score.human; $('#aScore').textContent = G.score.ai;
+}
+
+function renderCard(extra = '') {
+  const q = G.q;
+  const head = `<div class="qmeta"><span>Round ${G.round || 1}</span><span>First to ${WIN_AT}</span>${q ? `<span>${KIND_NAME[q.kind]}</span>` : ''}</div>`;
+  if (G.phase === 'idle') {
+    qCard.innerHTML = `${head}<h2>Human vs AI</h2>
+      <p class="qsub">A question appears here. Type your answer on the Human side while an AI answers on its side. Then you and an AI referee each say who won. If you agree, that side scores; if not, it's a draw. Equally good answers go to the faster side.</p>
+      <button class="primary" id="gStart">${state.models.length ? 'Start match' : 'Add your key in Settings to play'}</button>`;
+  } else if (G.phase === 'countdown') {
+    qCard.innerHTML = `${head}<div class="count">${extra}</div>`;
+  } else if (G.phase === 'over') {
+    const w = G.score.human > G.score.ai ? 'You win the match!' : 'The AI wins the match!';
+    qCard.innerHTML = `${head}<h2>${w}</h2><p class="qsub">Final score: Human ${G.score.human} – ${G.score.ai} AI</p>${extra}<button class="primary" id="gAgain">Play again</button>`;
+  } else {
+    qCard.innerHTML = `${head}<p class="qtext">${esc(q.text)}</p>` +
+      (G.phase === 'answering' ? `<div class="clock" id="gClock">0.0s</div>` : '') + extra;
+  }
+}
+
+function checkLines() {
+  const q = G.q, h = G.human, a = G.ai;
+  let s = '';
+  if (h.ok != null) s += `<p class="qsub">Right answer: <b>${esc(String(rightAnswer(q)))}</b> · Human ${h.ok ? '✓' : '✗'} · AI ${a.ok ? '✓' : '✗'}</p>`;
+  if (h.ms != null && a.ms != null) {
+    const f = h.ms <= a.ms ? 'Human' : 'AI';
+    s += `<p class="qsub">${f} was faster (${secs(Math.min(h.ms, a.ms))} vs ${secs(Math.max(h.ms, a.ms))})</p>`;
+  } else if (a.ms == null) s += '<p class="qsub">The AI gave no answer in time.</p>';
+  return s;
+}
+
+function renderVoting() {
+  renderCard(checkLines() + `<p class="vq">Who won this round?</p>
+    <div class="votes"><button data-v="human">Human</button><button data-v="draw">Draw</button><button data-v="ai">AI</button></div>
+    <p class="hint">The AI referee votes too. If you disagree, it's a draw.</p>`);
+}
+
+function renderControls() {
+  const s = G.aiCtl ? G.cur : G.manual;
+  const locked = G.aiCtl || G.phase === 'countdown' || G.phase === 'answering';
+  $('#gCtl').classList.toggle('ai', G.aiCtl);
+  const ctl = $('#aiCtl'); ctl.textContent = 'AI control: ' + (G.aiCtl ? 'ON' : 'OFF'); ctl.setAttribute('aria-pressed', G.aiCtl);
+  ctl.disabled = G.phase === 'countdown' || G.phase === 'answering';
+  [['#gMode', 'mode'], ['#gEffort', 'effort']].forEach(([id, k]) =>
+    $(id).querySelectorAll('button').forEach(b => { b.classList.toggle('on', !!s && b.dataset.v === s[k]); b.disabled = locked; }));
+  [['#gVerify', 'verify'], ['#gResearch', 'research']].forEach(([id, k]) => { $(id).setAttribute('aria-pressed', !!s?.[k]); $(id).disabled = locked; });
+  const sel = $('#gModel');
+  const want = ['auto', ...state.models.map(m => m.id)].join('\n');
+  if (sel.dataset.ids !== want) {
+    sel.innerHTML = `<option value="auto">Model: best pick</option>` + state.models.map(m => `<option value="${esc(m.id)}">${esc(nice(m))}</option>`).join('');
+    sel.dataset.ids = want;
+  }
+  sel.value = G.aiCtl ? (G.ai?.model?.id || 'auto') : (state.models.some(m => m.id === G.manual.model) ? G.manual.model : 'auto');
+  sel.disabled = locked;
+  const modeName = { auto: 'Auto', race: 'Race', council: 'Council' };
+  $('#gWhy').textContent = G.aiCtl
+    ? (G.cur ? `AI picked ${modeName[G.cur.mode]} · ${G.cur.effort} thinking${G.cur.verify ? ' · Verify' : ''}${G.cur.research ? ' · Research' : ''}: ${G.cur.why}.`
+             : 'AI control is on: for each question the AI picks the mode, thinking level, Verify, Research and the model.')
+    : 'AI control is off: you choose the settings and model. Changes apply from the next question.';
+}
+
+/* ---------- the round ---------- */
+function resetSides() {
+  hBox.value = ''; hBox.disabled = true; $('#hDone').disabled = true;
+  $('#hCount').textContent = '0/' + LIMIT; $('#hTime').textContent = ''; $('#aTime').textContent = '';
+  setAiText(''); setAiStatus('');
+  $('#hSide').classList.remove('win'); $('#aSide').classList.remove('win');
+}
+
+async function startRound() {
+  if (!state.models.length) { openSettings(); $('#modelStatus').textContent = 'Add your key and load models, then come back to play.'; return; }
+  closeModels();
+  G.round++; G.q = nextQuestion(); G.cur = settingsFor(G.q);
+  G.human = { text: '', ms: null, ok: null }; G.ai = { text: '', ms: null, ok: null, model: null };
+  G.vote = null; G.judgeP = null;
+  resetSides();
+  G.phase = 'countdown'; renderControls();
+  for (const n of ['3', '2', '1']) { renderCard(n); await wait(650); if (G.phase !== 'countdown') return; }
+
+  G.phase = 'answering'; renderCard(); renderControls();
+  const ctrl = G.ctrl = new AbortController();
+  G.t0 = performance.now();
+  hBox.disabled = false; hBox.focus();
+  G.tick = setInterval(() => { const c = $('#gClock'); if (c) c.textContent = secs(performance.now() - G.t0); }, 100);
+  const timeout = setTimeout(() => { if (G.human.ms == null) submitHuman(true); ctrl.abort(); }, ROUND_MS);
+
+  const humanP = new Promise(res => { G.humanDone = res; });
+  const aiP = aiAnswer(G.q, G.cur, ctrl.signal, { text: setAiText, status: setAiStatus }).then(r => {
+    G.ai.ms = performance.now() - G.t0; G.ai.text = r.t; G.ai.model = r.m;
+    G.speed[r.m.id] = Math.round(G.speed[r.m.id] ? G.speed[r.m.id] * .6 + G.ai.ms * .4 : G.ai.ms); store.set('speed', G.speed);
+    setAiText(r.t); $('#aTime').textContent = '⏱ ' + secs(G.ai.ms); renderControls();
+  }).catch(e => {
+    if (G.ctrl !== ctrl) return;
+    setAiStatus(e.name === 'AbortError' ? (G.phase === 'answering' ? 'Ran out of time.' : 'Stopped.') : friendly(e.message));
+    aBox.classList.remove('typing');
+  });
+  await Promise.all([humanP, aiP]);
+  clearTimeout(timeout); clearInterval(G.tick);
+  if (G.ctrl !== ctrl) return;   // a new match started meanwhile
+
+  G.human.ok = isCorrect(G.q, G.human.text); G.ai.ok = isCorrect(G.q, G.ai.text);
+  G.phase = 'voting'; renderControls(); renderVoting();
+  const jc = new AbortController(); G.judgeCtrl = jc;
+  G.judgeP = aiReferee(G.q, G.human, G.ai, G.ai.model, jc.signal);
+}
+
+function submitHuman(timedOut) {
+  if (G.phase !== 'answering' || G.human.ms != null) return;
+  if (!timedOut && !hBox.value.trim()) { hBox.focus(); return; }
+  G.human.ms = timedOut && !hBox.value.trim() ? null : performance.now() - G.t0;
+  G.human.text = hBox.value.trim().slice(0, LIMIT);
+  hBox.disabled = true; $('#hDone').disabled = true;
+  $('#hTime').textContent = G.human.ms == null ? 'no answer' : '⏱ ' + secs(G.human.ms);
+  G.humanDone?.();
+}
+
+async function castVote(v) {
+  if (G.phase !== 'voting') return;
+  G.vote = v; G.phase = 'waiting';
+  renderCard(checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b>. Waiting for the AI referee…</p>`);
+  const ref = await G.judgeP;
+  if (G.phase !== 'waiting') return;
+  const aiV = ref?.vote || autoVote() || 'draw';
+  const winner = aiV === v ? v : 'draw';
+  if (winner !== 'draw') { G.score[winner]++; $(winner === 'human' ? '#hSide' : '#aSide').classList.add('win'); }
+  renderScores();
+  const refLine = ref
+    ? `AI referee (${esc(nice(ref.model))}) voted <b>${sideName(aiV)}</b>${ref.reason ? ': “' + esc(ref.reason) + '”' : ''}`
+    : `The AI referee was unavailable, so the answer check voted <b>${sideName(aiV)}</b>`;
+  const verdict = winner === 'draw'
+    ? (aiV !== v ? 'Draw: you disagreed.' : 'Draw!')
+    : `Point to ${sideName(winner)}!`;
+  const lines = checkLines() + `<p class="qsub">You voted <b>${sideName(v)}</b> · ${refLine}</p><p class="verdict-line">${verdict}</p>`;
+  if (G.score.human >= WIN_AT || G.score.ai >= WIN_AT) { G.phase = 'over'; renderCard(lines); }
+  else { G.phase = 'result'; renderCard(lines + '<button class="primary" id="gNext">Next round</button>'); }
+  renderControls();
+}
+
+function newMatch() {
+  G.ctrl?.abort(); G.judgeCtrl?.abort(); G.ctrl = null; clearInterval(G.tick);
+  G.score = { human: 0, ai: 0 }; G.round = 0; G.phase = 'idle'; G.q = null; G.cur = null; G.ai = null; G.used.clear();
+  resetSides(); renderScores(); renderCard(); renderControls();
+}
+
+/* ---------- wiring ---------- */
+qCard.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'gStart') startRound();
+  else if (b.id === 'gNext') startRound();
+  else if (b.id === 'gAgain') { newMatch(); startRound(); }
+  else if (b.dataset.v) castVote(b.dataset.v);
+});
+hBox.addEventListener('input', () => {
+  $('#hCount').textContent = hBox.value.length + '/' + LIMIT;
+  $('#hDone').disabled = !hBox.value.trim();
+});
+hBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitHuman(false); } });
+$('#hDone').addEventListener('click', () => submitHuman(false));
+hBox.addEventListener('focus', () => $('#game').classList.add('kb'));
+// Wait a moment before showing the controls again, so the layout doesn't jump under a tap on Done.
+hBox.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== hBox) $('#game').classList.remove('kb'); }, 300));
+$('#hDone').addEventListener('pointerdown', e => e.preventDefault());   // keep focus (and the layout) until the click lands
+
+$('#aiCtl').addEventListener('click', () => {
+  G.aiCtl = !G.aiCtl; store.set('aiCtl', G.aiCtl);
+  if (G.phase === 'idle' || G.phase === 'over') G.cur = null;
+  renderControls();
+});
+const saveManual = () => { store.set('gManual', G.manual); renderControls(); };
+[['#gMode', 'mode'], ['#gEffort', 'effort']].forEach(([id, k]) => $(id).addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  G.manual[k] = b.dataset.v; saveManual();
+}));
+$('#gVerify').addEventListener('click', () => { G.manual.verify = !G.manual.verify; saveManual(); });
+$('#gResearch').addEventListener('click', () => { G.manual.research = !G.manual.research; saveManual(); });
+$('#gModel').addEventListener('change', e => { G.manual.model = e.target.value; saveManual(); });
+$('#gModel').addEventListener('pointerdown', renderControls);
+// Tapping a locked control explains why.
+$('#gCtl').addEventListener('click', e => {
+  if (G.aiCtl && e.target.closest('.seg, #gVerify, #gResearch') && e.target.id !== 'aiCtl')
+    $('#gWhy').textContent = 'AI control is on, so the AI sets these. Turn AI control off to choose them yourself.';
+});
+
+/* ---------- switching between the game and the chat ---------- */
+const ICON_CHAT = '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>';
+const ICON_GAME = '<svg viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="11" rx="5"/><path d="M7.5 10.5v4M5.5 12.5h4"/><path d="M15.5 12h.01M18 13.5h.01" stroke-width="3"/></svg>';
+function setView(v) {
+  const game = v === 'game';
+  document.body.classList.toggle('game-on', game);
+  $('#game').hidden = !game;
+  $('#viewBtn').innerHTML = game ? ICON_CHAT : ICON_GAME;
+  $('#viewBtn').setAttribute('aria-label', game ? 'Switch to chat' : 'Switch to Human vs AI game');
+  $('#newChat').setAttribute('aria-label', game ? 'New match' : 'New chat');
+  store.set('view', v);
+  if (game) { closeModels(); renderControls(); if (G.phase === 'idle') renderCard(); }
+}
+$('#viewBtn').addEventListener('click', () => setView(document.body.classList.contains('game-on') ? 'chat' : 'game'));
+// Keep the Start button and model list in step whenever the app refreshes its models.
+const baseRefresh = refreshModels;
+refreshModels = function () { baseRefresh(); if (!$('#game').hidden) { if (G.phase === 'idle') renderCard(); renderControls(); } };
+$('#closeSettings').addEventListener('click', () => { if (G.phase === 'idle') renderCard(); renderControls(); });
+
+renderScores(); renderCard(); renderControls();
+setView(store.get('view', 'game'));
