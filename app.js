@@ -71,8 +71,7 @@ async function loadModels() {
 }
 
 /* ---------- smart routing ---------- */
-// DeepSeek V4 Flash has a free endpoint on OpenRouter (e.g. deepseek/deepseek-v4-flash-0731:free).
-// When it is in the loaded list, Auto tries it first for every kind of prompt.
+// DeepSeek V4 Flash: when it is in the loaded list (free or paid), Auto tries it first for every kind of prompt.
 const FEATURED = /deepseek-v4(\.\d+)?-flash/i;
 const TASKS = {
   code:     { re: /\b(code|function|bug|error|python|javascript|typescript|java|rust|sql|regex|api|compile|script|html|css|react)\b|```/i,
@@ -537,14 +536,13 @@ function refreshModels() {
 
   const hs = state.models.map(m => health(m.id)).filter(Boolean);
   const okN = hs.filter(h => h.ok).length, badN = hs.length - okN;
-  const hasDeepSeek = state.models.some(m => /deepseek/i.test(m.id));
   const hasFlash = state.models.some(m => FEATURED.test(m.id));
   $('#mTools').innerHTML = `
     <button class="primary" id="testAll" ${state.testing ? 'disabled' : ''}>${state.testing ? `Testing ${state.testing.done} of ${state.testing.total}…` : 'Test all models'}</button>
     <p class="hint"><b>${okN} working</b> · ${badN} not working · ${state.models.length - hs.length} not tested yet. Lion AI skips broken models automatically.</p>
     ${state.testNote ? `<p class="hint err">${esc(state.testNote)}</p>` : ''}
     <p class="hint">Each test uses one free message (free accounts get about 50 a day). Keep the app open until it finishes.</p>
-    ${hasFlash ? '<p class="hint">DeepSeek V4 Flash (free) is loaded and used first by Auto.</p>' : hasDeepSeek ? '<p class="hint">DeepSeek V4 Flash is not in your list right now. Reload models in Settings to check again.</p>' : '<p class="hint">No free DeepSeek model is offered right now. OpenRouter changes its free list often; reload models in Settings later to check again.</p>'}`;
+    ${hasFlash ? '<p class="hint">DeepSeek V4 Flash is loaded and used first by Auto.</p>' : '<p class="hint">DeepSeek V4 Flash is no longer free on OpenRouter. To use it, untick Free models only in Settings, add a little credit on OpenRouter, then reload models.</p>'}`;
 
   const q = $('#mSearch').value.trim().toLowerCase();
   const list = state.models.filter(m => !q || (m.id + ' ' + m.name + ' ' + company(m.id)).toLowerCase().includes(q));
