@@ -44,7 +44,7 @@
       <div class="arena">
         <div class="side human" id="hSide">
           <div class="shead"><span class="avatar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14.5c1 1.4 2.4 2 4 2s3-.6 4-2"/><path d="M9 9.5h.01M15 9.5h.01" stroke-width="3"/></svg></span><b>Human</b><span class="pts" id="hScore">0</span></div>
-          <textarea class="box" id="hBox" maxlength="300" placeholder="Your answer goes here" enterkeyhint="done" disabled></textarea>
+          <textarea class="box" id="hBox" maxlength="300" placeholder="Your answer goes here" enterkeyhint="done" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" disabled></textarea>
           <div class="sfoot"><span id="hCount">0/300</span><span id="hTime"></span><button class="primary" id="hDone" disabled>Done</button></div>
         </div>
         <div class="qcard" id="qCard"></div>
@@ -65,6 +65,7 @@
         </div>
         <p class="hint" id="gWhy"></p>
       </div>
+      <div id="kbd" class="off" aria-label="Keyboard"></div>
     </section>
     <section id="models" hidden aria-label="Models">
       <div id="plan"></div>
@@ -127,5 +128,6 @@
 
   <script src="app.js"></script>
   <script src="game.js"></script>
+  <script src="keyboard.js"></script>
 </body>
 </html>

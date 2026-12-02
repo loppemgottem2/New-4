@@ -1,6 +1,6 @@
 // Caches the app shell so Lion AI opens offline. API calls always go to the network.
-const CACHE = 'lion-v22';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'game.js', 'icon.svg', 'manifest.webmanifest'];
+const CACHE = 'lion-v25';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'game.js', 'keyboard.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));

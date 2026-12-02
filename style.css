@@ -175,18 +175,18 @@ footer { min-width: 0; padding: 6px 12px 10px; display: flex; flex-direction: co
 /* ---------- Human vs AI game ---------- */
 :root { --human: #dde6da; --human-ink: #2f4a2c; --ai: #d6e8f8; --ai-ink: #1d4f80; }
 .hbtns { display: flex; }
-#game { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; z-index: 1; background: var(--bg); }
+#game { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; min-height: 0; z-index: 1; background: var(--bg); }
 #game[hidden] { display: none !important; }
 body.game-on #app > footer { display: none; }
 .arena {
   min-height: 0; display: grid; gap: 10px; padding: 10px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
   grid-template-areas: "q q" "h a";
   background: linear-gradient(90deg, var(--human) 50%, var(--ai) 50%);
 }
 .qcard {
   --k: 1;
-  grid-area: q; justify-self: center; width: min(100%, 520px); height: clamp(190px, 40dvh, 460px); min-height: 0; overflow: hidden;
+  grid-area: q; justify-self: center; width: min(100%, 520px); min-height: 0; overflow: hidden;
   background: var(--bg); border-radius: 18px; padding: calc(var(--k) * 12px) 14px; box-shadow: 0 4px 18px rgba(0,0,0,.08);
   display: flex; flex-direction: column; align-items: center; gap: calc(var(--k) * 8px); text-align: center;
 }
@@ -222,7 +222,7 @@ body.game-on #app > footer { display: none; }
 .avatar svg { width: 24px; height: 24px; }
 .pts { margin-left: auto; font-size: 28px; font-weight: 750; font-variant-numeric: tabular-nums; }
 .box {
-  flex: 1; min-height: 70px; width: 100%; border-radius: 14px; background: rgba(255,255,255,.8); border: 1px solid rgba(0,0,0,.06);
+  flex: 1; min-height: 0; width: 100%; border-radius: 14px; background: rgba(255,255,255,.8); border: 1px solid rgba(0,0,0,.06);
   padding: 10px 12px; font: inherit; font-size: 15px; line-height: 1.4; color: var(--fg);
   resize: none; outline: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere;
 }
@@ -232,10 +232,10 @@ textarea.box:disabled { opacity: 1; }
 .side.win .box { box-shadow: inset 0 0 0 2px currentColor; }
 .side.win .pts { animation: pop .5s ease-out; }
 @keyframes pop { 40% { transform: scale(1.4); } }
-.sfoot { display: flex; align-items: center; gap: 4px 10px; font-size: 12.5px; flex-wrap: wrap; min-height: 34px; }
+.sfoot { display: flex; align-items: center; align-content: center; gap: 2px 10px; font-size: 12.5px; flex-wrap: wrap; height: 36px; flex-shrink: 0; overflow: hidden; }
 .sfoot .primary { margin-left: auto; padding: 7px 16px; background: var(--human-ink); }
 .sfoot .primary:disabled { opacity: .35; }
-#aStatus { flex-basis: 100%; opacity: .85; overflow-wrap: anywhere; }
+#aStatus { flex-basis: 100%; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .gfoot { padding: 6px 12px 10px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); min-width: 0; }
 .gctl select { font: inherit; font-size: 13px; color: var(--fg); border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; background: var(--bg); max-width: 180px; flex-shrink: 0; }
@@ -244,7 +244,8 @@ textarea.box:disabled { opacity: 1; }
 .gctl button:disabled, .gctl select:disabled { cursor: default; }
 .gctl.ai .seg button.on, .gctl.ai .chip:not(.aictl)[aria-pressed="true"] { background: var(--ai-ink); border-color: var(--ai-ink); color: #fff; }
 .gctl.ai .seg button:not(.on), .gctl.ai .chip:not(.aictl)[aria-pressed="false"], .gctl.ai select { opacity: .55; }
-#gWhy { min-height: 1.2em; }
+@media (max-height: 760px) { #gWhy { display: none !important; } }
+#gWhy { height: 2.9em; line-height: 1.45; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* Wide screens and landscape: Human | question | AI */
 @media (min-width: 760px), (orientation: landscape) {
@@ -259,5 +260,44 @@ textarea.box:disabled { opacity: 1; }
   #gWhy { display: none; }
 }
 /* While typing on a short screen (phone keyboard open), give the boxes the room */
-@media (max-height: 560px) { #game.kb .gfoot { display: none; } }
-@media (max-height: 560px) and (orientation: portrait) { #game.kb .qcard { height: 30dvh; } }
+
+
+/* ---------- Game keyboard (Android-style, always on screen in the game) ---------- */
+#kbd {
+  --kh: clamp(36px, 5.6dvh, 48px);
+  background: #e8eaed; padding: 6px 4px calc(6px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 7px;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation; min-width: 0;
+}
+.krow { display: flex; gap: 5px; justify-content: center; }
+.krow.mid { padding: 0 5%; }
+.key {
+  flex: 1 1 0; min-width: 0; height: var(--kh); padding: 0; position: relative; border-radius: 7px;
+  background: #fff; color: #202124; box-shadow: 0 1px 0 rgba(0,0,0,.22); font-size: 20px; line-height: 1;
+  display: grid; place-items: center; transition: background .06s;
+}
+.krow.num .key { height: calc(var(--kh) * .86); font-size: 18px; }
+.key.fn { flex-grow: 1.5; background: #cdd2d8; font-size: 14px; font-weight: 600; }
+.key.space { flex-grow: 5; }
+.key.enter { flex-grow: 1.6; background: var(--human-ink); color: #fff; font-size: 15px; font-weight: 600; }
+.key svg { width: 22px; height: 22px; }
+.key.shift.once svg, .key.shift.lock svg { fill: currentColor; }
+.key.shift.once, .key.shift.lock { background: #fff; color: var(--human-ink); }
+.key.shift.lock::after { content: ""; position: absolute; bottom: 6px; left: 30%; right: 30%; height: 2px; border-radius: 2px; background: currentColor; }
+.key.pressed { background: #b9c0c8; }
+.key.fn.pressed, .key.enter.pressed { filter: brightness(.9); }
+.key.pop::before {
+  content: attr(data-c); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  min-width: 120%; padding: 8px 6px; font-size: 26px; background: #fff; color: #202124; border-radius: 9px;
+  box-shadow: 0 3px 10px rgba(0,0,0,.28); pointer-events: none; z-index: 3;
+}
+#kbd.off .key { opacity: .45; }
+@media (orientation: landscape) and (max-height: 500px) {
+  #kbd { --kh: 26px; gap: 3px; padding: 3px 8px; }
+  .krow { gap: 4px; }
+  .key { font-size: 16px; }
+  .krow.num .key { font-size: 14px; }
+  .key svg { width: 18px; height: 18px; }
+  .shead { font-size: 15px; } .avatar { width: 28px; height: 28px; } .avatar svg { width: 19px; height: 19px; } .pts { font-size: 20px; }
+  .box { min-height: 40px; padding: 6px 10px; font-size: 14px; }
+  .sfoot { height: 32px; font-size: 11.5px; }
+}

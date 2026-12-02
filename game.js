@@ -509,10 +509,7 @@ async function startRound() {
     $('#hTime').textContent = 'too slow: the AI got it first';
   }
   if (exact) {
-    const why = first
-      ? `${sideName(first)} got it right first, in ${secs(G[first].ms)}, so the round ends.`
-      : 'Neither side got it right, so it\'s a draw.';
-    finishRound(first || 'draw', checkLines() + `<p class="qsub">${why}</p>`);
+    finishRound(first || 'draw', checkLines(), first ? `Point to ${sideName(first)}: right first in ${secs(G[first].ms)}` : 'Draw: neither got it right');
     return;
   }
   G.phase = 'voting'; renderControls(); renderVoting();
@@ -573,9 +570,6 @@ hBox.addEventListener('input', () => {
 });
 hBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitHuman(false); } });
 $('#hDone').addEventListener('click', () => submitHuman(false));
-hBox.addEventListener('focus', () => $('#game').classList.add('kb'));
-// Wait a moment before showing the controls again, so the layout doesn't jump under a tap on Done.
-hBox.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== hBox) $('#game').classList.remove('kb'); }, 300));
 $('#hDone').addEventListener('pointerdown', e => e.preventDefault());   // keep focus (and the layout) until the click lands
 
 $('#aiCtl').addEventListener('click', () => {
