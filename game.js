@@ -362,7 +362,7 @@ function renderCard(extra = '') {
       (G.phase === 'answering' ? `<div class="clock" id="gClock">0.0s</div>` : '') + extra;
   }
   qCard.classList.toggle('asking', !!q && !['idle', 'countdown', 'over'].includes(G.phase));
-  fitQuestion();
+  fitCard();
 }
 
 // Size the question so it reads well: as few, wide lines as possible. It uses the largest size that
@@ -377,7 +377,7 @@ function fitQuestion() {
     return Math.round(span.getBoundingClientRect().height / (px * 1.22)) <= maxLines;
   };
   const largest = maxLines => {
-    let lo = 14, hi = MAX_FONT + 1;
+    let lo = 11, hi = MAX_FONT + 1;
     if (!ok(lo, maxLines)) return 0;
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (ok(mid, maxLines)) lo = mid; else hi = mid; }
     return lo;
@@ -385,9 +385,24 @@ function fitQuestion() {
   const readable = Math.max(22, Math.min(34, box.clientWidth / 11));   // comfortable size for this box width
   let size = 0;
   for (let n = 1; n <= 6 && !size; n++) { const f = largest(n); if (f >= readable) size = f; }
-  box.style.fontSize = (size || largest(99) || 14) + 'px';
+  box.style.fontSize = (size || largest(99) || 11) + 'px';
 }
-new ResizeObserver(() => fitQuestion()).observe(qCard);
+
+/* The middle card keeps one fixed size and never scrolls: only the text inside changes size.
+   The small text shrinks (--k) as needed, and the question takes the largest size that fits the space left. */
+function fitCard() {
+  const box = qCard.querySelector('.qtext');
+  const fits = minFont => qCard.scrollHeight <= qCard.clientHeight + 1 &&
+    (!box || (box.scrollHeight <= box.clientHeight + 1 && parseFloat(box.style.fontSize) >= minFont));
+  // First keep the question at a comfortable 18px or more; only on very small screens go smaller.
+  for (const minFont of [18, 11])
+    for (let k = 1; k >= .4; k -= .05) {
+      qCard.style.setProperty('--k', k.toFixed(2)); fitQuestion();
+      if (fits(minFont)) return;
+    }
+}
+new ResizeObserver(() => fitCard()).observe($('.arena'));
+addEventListener('resize', () => fitCard());
 
 function checkLines() {
   const q = G.q, h = G.human, a = G.ai;

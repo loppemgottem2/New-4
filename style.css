@@ -185,32 +185,34 @@ body.game-on #app > footer { display: none; }
   background: linear-gradient(90deg, var(--human) 50%, var(--ai) 50%);
 }
 .qcard {
-  grid-area: q; justify-self: center; width: min(100%, 520px); max-height: 48vh; overflow-y: auto;
-  background: var(--bg); border-radius: 18px; padding: 12px 14px; box-shadow: 0 4px 18px rgba(0,0,0,.08);
-  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+  --k: 1;
+  grid-area: q; justify-self: center; width: min(100%, 520px); height: clamp(190px, 40dvh, 460px); min-height: 0; overflow: hidden;
+  background: var(--bg); border-radius: 18px; padding: calc(var(--k) * 12px) 14px; box-shadow: 0 4px 18px rgba(0,0,0,.08);
+  display: flex; flex-direction: column; align-items: center; gap: calc(var(--k) * 8px); text-align: center;
 }
-.qcard h2 { font-size: 21px; letter-spacing: -.02em; }
-.qmeta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; font-size: 11.5px; color: var(--muted); }
+.qcard > * { flex-shrink: 0; }
+.qcard h2 { font-size: calc(var(--k) * 21px); letter-spacing: -.02em; }
+.qmeta { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; font-size: calc(var(--k) * 11.5px); color: var(--muted); }
 .qmeta span { border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
-.qcard.asking { height: clamp(190px, 40dvh, 460px); max-height: none; }
 .qtext {
-  flex: 1 1 0; min-height: 64px; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  flex: 1 1 0 !important; min-height: 0; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center;
   font-size: 22px; font-weight: 700; line-height: 1.22; letter-spacing: -.015em; color: #111; overflow-wrap: normal; text-wrap: balance;
 }
 .qtext > span { max-width: 100%; }
 .nw { white-space: nowrap; }
 .qq { background: #fff3bf; border-radius: 6px; padding: 0 .06em; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
-.qsub { font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+.qsub { font-size: calc(var(--k) * 13.5px); color: var(--muted); line-height: 1.45; }
 .qsub b { color: var(--fg); }
-.count { font-size: 52px; font-weight: 700; line-height: 1.1; }
-.clock { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--muted); }
-.vq { font-weight: 650; font-size: 15px; }
+.count { font-size: calc(var(--k) * 52px); font-weight: 700; line-height: 1.1; }
+.clock { font-size: calc(var(--k) * 15px); font-variant-numeric: tabular-nums; color: var(--muted); }
+.vq { font-weight: 650; font-size: calc(var(--k) * 15px); }
 .votes { display: flex; gap: 8px; }
-.votes button { border-radius: 999px; padding: 8px 16px; font-weight: 600; font-size: 14px; border: 1px solid var(--line); }
+.votes button { border-radius: 999px; padding: calc(var(--k) * 8px) 16px; font-weight: 600; font-size: calc(var(--k) * 14px); border: 1px solid var(--line); }
 .votes [data-v="human"] { background: var(--human); color: var(--human-ink); }
 .votes [data-v="ai"] { background: var(--ai); color: var(--ai-ink); }
-.verdict-line { font-size: 18px; font-weight: 700; }
-.qcard .primary { padding: 10px 22px; }
+.verdict-line { font-size: calc(var(--k) * 18px); font-weight: 700; }
+.qcard .primary { padding: calc(var(--k) * 10px) 22px; font-size: calc(var(--k) * 16px); }
+.qcard .hint { font-size: calc(var(--k) * 12.5px); }
 
 .side { min-height: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .side.human { grid-area: h; color: var(--human-ink); }
@@ -248,16 +250,14 @@ textarea.box:disabled { opacity: 1; }
 @media (min-width: 760px), (orientation: landscape) {
   .arena { grid-template-columns: minmax(0, 1fr) minmax(260px, 1.3fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: "h q a"; }
   .qcard { width: 100%; }
-  .qcard { align-self: center; max-height: 100%; }
-  .qcard.asking { align-self: stretch; height: auto; }
+  .qcard { align-self: stretch; height: auto; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   .arena { padding: 6px; gap: 8px; }
-  .count { font-size: 38px; }
   .pts { font-size: 22px; }
   .gfoot { padding: 4px 12px 6px; }
   #gWhy { display: none; }
 }
 /* While typing on a short screen (phone keyboard open), give the boxes the room */
-@media (max-height: 560px) { #game.kb .gfoot { display: none; } #game.kb .qsub { display: none; } }
-@media (max-height: 560px) and (orientation: portrait) { #game.kb .qcard.asking { height: 30dvh; } }
+@media (max-height: 560px) { #game.kb .gfoot { display: none; } }
+@media (max-height: 560px) and (orientation: portrait) { #game.kb .qcard { height: 30dvh; } }
