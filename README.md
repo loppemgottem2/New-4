@@ -4,9 +4,10 @@ A minimalist, mobile-first AI chat app (installable PWA) that runs on free open 
 
 ## Human vs AI game (opens first)
 - **You against an AI, first to 5 points.** A question appears in the middle. You type your answer on the green **Human** side while an AI answers on the blue **AI** side (you can't type there). Each answer is limited to 300 characters.
-- **Questions** are quick and fun: simple math, trivia, riddles, and things AIs are bad at, such as counting letters, spelling words backwards, trick questions, and typing a message that sounds like a real person.
+- **Questions** are quick and fun: simple math, trivia, riddles, and things AIs are bad at, such as counting letters, spelling words backwards, trick questions, grammar fixes, and typing a message that sounds like a real person.
 - **Scoring:** you and an AI referee each vote for the round's winner. If you agree, that side gets the point; if you disagree, it's a draw. When both answers are equally good, the faster one wins, and both answer times are shown.
-- **AI control ON:** for each question the AI picks the mode (Auto, Race where 3 fast models race, or Council), the thinking level, Verify, Research and the model (the best fit, the fastest, or both), and the bottom bar shows what it picked and why.
+- **AI control ON:** each round the AI weighs how hard the question is against how much time it has compared with you (your usual answer time vs. its fastest model), decides whether speed, being right, or both matter most, and picks the mode, thinking level, Verify, Research and model to match, with a bit of randomness. To stay cheap it usually uses one quick model; Verify (+1 call) and Council (+3 calls) are saved for hard questions when you're slow enough to give it time. The bottom bar says what it picked and why.
+- **Casual answers count:** short answers with typos or loose grammar still win if they're right and fast. Only grammar questions need good grammar.
 - **AI control OFF:** you set those yourself and can pick the model.
 - The chat app is still there: tap the chat bubble at the top to switch, and the game controller icon to switch back. **+** starts a new match in the game or a new chat in the chat.
 

@@ -16,6 +16,7 @@ const G = {
   manual: { mode: 'auto', effort: 'medium', verify: false, research: false, model: 'auto', ...store.get('gManual', {}) },
   cur: null,                 // settings used for the current question
   speed: store.get('speed', {}),   // model id -> typical answer time in the game (ms)
+  humanMs: store.get('humanMs', 10000),   // the human's typical answer time (ms)
   ctrl: null, t0: 0, tick: null, humanDone: null, judgeP: null, vote: null
 };
 
@@ -32,7 +33,7 @@ const QUESTIONS = {
     () => { const a = rnd(12, 89), b = rnd(12, 89); return { text: `What is ${a} + ${b}?`, answer: a + b }; },
     () => { const a = rnd(3, 12), b = rnd(3, 12); return { text: `What is ${a} × ${b}?`, answer: a * b }; },
     () => { const a = rnd(60, 150), b = rnd(11, 59); return { text: `What is ${a} − ${b}?`, answer: a - b }; },
-    () => { const a = rnd(2, 9), b = rnd(2, 9), c = rnd(2, 9); return { text: `What is ${a} + ${b} × ${c}?`, answer: a + b * c }; },
+    () => { const a = rnd(2, 9), b = rnd(2, 9), c = rnd(2, 9); return { text: `What is ${a} + ${b} × ${c}?`, answer: a + b * c, hard: .45 }; },
     () => { const n = 2 * rnd(11, 60); return { text: `What is half of ${n}?`, answer: n / 2 }; }
   ],
   count: [
@@ -54,7 +55,7 @@ const QUESTIONS = {
       const [x, y] = Math.random() < .5 ? [a, b] : [b, a];
       return { text: `Which number is bigger: ${x} or ${y}?`, answer: Math.max(a, b), check: 'first' };
     },
-    () => ({ text: 'A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How many cents does the ball cost?', answer: 5 }),
+    () => ({ text: 'A bat and a ball cost $1.10 in total. The bat costs $1.00 more than the ball. How many cents does the ball cost?', answer: 5, hard: .9 }),
     () => ({ text: 'If you are running a race and pass the person in 2nd place, what place are you in now?', answer: 2, check: 'first' })
   ],
   trivia: [
@@ -66,6 +67,13 @@ const QUESTIONS = {
     { text: 'Who painted the Mona Lisa?', accept: ['da vinci', 'leonardo'] },
     { text: 'How many legs does a spider have?', answer: 8 },
     { text: 'What is the largest planet in our solar system?', accept: ['jupiter'] }
+  ],
+  grammar: [
+    { text: 'Fix the grammar: "me and him goes to the store yesterday"' },
+    { text: 'Which is correct: "your welcome" or "you\'re welcome"?', accept: ['youre welcome'] },
+    { text: 'Which is correct: "could of" or "could have"?', accept: ['could have'] },
+    { text: 'Fix this sentence: "their going too the park tomorow"' },
+    { text: 'Which is correct: "fewer people" or "less people"?', accept: ['fewer people'] }
   ],
   riddle: [
     { text: 'What has keys but can\'t open locks?', accept: ['piano', 'keyboard'] },
@@ -89,7 +97,7 @@ const QUESTIONS = {
     { text: 'Give a word that rhymes with "cat" and a word that rhymes with "dog".' }
   ]
 };
-const KIND_NAME = { math: 'Quick math', count: 'Counting', spell: 'Spelling trick', trick: 'Trick question', trivia: 'Trivia', riddle: 'Riddle', human: 'Sound human', quick: 'Quick fun' };
+const KIND_NAME = { math: 'Quick math', count: 'Counting', spell: 'Spelling trick', trick: 'Trick question', trivia: 'Trivia', riddle: 'Riddle', human: 'Sound human', quick: 'Quick fun', grammar: 'Grammar' };
 
 function nextQuestion() {
   const kinds = Object.keys(QUESTIONS).filter(k => k !== G.lastKind);
@@ -126,19 +134,50 @@ function isCorrect(q, ans) {
 const rightAnswer = q => q.accept ? q.accept[0] : q.answer;
 
 /* ---------- AI control: settings picked per question ---------- */
-const AUTO = {
-  math:   { mode: 'race',    effort: 'low',    verify: false, research: false, pick: 'fast', task: 'math',     why: 'quick sum, so 3 fast models race and the first answer counts' },
-  count:  { mode: 'auto',    effort: 'high',   verify: true,  research: false, pick: 'best', task: 'math',     why: 'counting letters and words trips AIs up, so it thinks hard and double-checks' },
-  spell:  { mode: 'auto',    effort: 'medium', verify: true,  research: false, pick: 'best', task: 'math',     why: 'AIs read words in chunks, so spelling tricks get a double-check' },
-  trick:  { mode: 'council', effort: 'medium', verify: false, research: false, pick: 'best', task: 'math',     why: 'a classic AI trap, so 3 models answer and a judge settles it' },
-  trivia: { mode: 'auto',    effort: 'low',    verify: false, research: true,  pick: 'fast', task: 'research', why: 'a fact question, so it checks Wikipedia and answers fast' },
-  riddle: { mode: 'council', effort: 'medium', verify: false, research: false, pick: 'best', task: 'general',  why: 'riddles need lateral thinking, so a council of 3 models decides' },
-  human:  { mode: 'auto',    effort: 'low',    verify: false, research: false, pick: 'both', task: 'creative', why: 'sounding human needs a quick, casual reply, not deep thinking' },
-  quick:  { mode: 'race',    effort: 'low',    verify: false, research: false, pick: 'fast', task: 'creative', why: 'a quick fun one, so fast models race' }
+// d = how hard the question usually is for an AI (0 easy … 1 hard); task = routing category.
+const KIND = {
+  math:    { d: .2,  task: 'math' },     count: { d: .7, task: 'math' },    spell:  { d: .6, task: 'math' },
+  trick:   { d: .8,  task: 'math' },     trivia: { d: .2, task: 'research' }, riddle: { d: .6, task: 'general' },
+  human:   { d: .3,  task: 'creative' }, quick: { d: .1, task: 'creative' },  grammar: { d: .45, task: 'general' }
 };
+
+/* The AI weighs how hard the question is against how much time it has compared with the human
+   (the human's typical answer time vs. its fastest model's), with a little randomness so it plays
+   fluidly. Extra AI calls cost free messages, so Verify (+1 call) and Council (+3 calls) are only
+   used for hard questions when the human is slow enough to give it the time. */
+function decide(q) {
+  const k = KIND[q.kind];
+  const d = Math.min(1, Math.max(0, (q.hard ?? k.d) + (Math.random() - .5) * .25));
+  const fast = gameModels({ task: k.task, effort: 'low', pick: 'fast' })[0];
+  const budget = G.humanMs / Math.max(fast ? speedOf(fast.id) : 6000, 500);   // how many "AI answers" fit in the human's time
+  const s = { mode: 'auto', effort: 'low', verify: false, research: false, pick: 'fast', task: k.task, model: 'auto', racers: 2 };
+  // What wins this round? Easy question + quick human: both will likely be right, so speed decides.
+  // Hard question with time to spare: a fast wrong answer loses anyway, so being right matters more.
+  const hasAnswer = q.answer !== undefined || !!q.accept;
+  s.focus = d >= .55 && budget >= 1.5 ? 'right' : d < .35 && budget < 2 && hasAnswer ? 'speed' : 'both';
+  if (s.focus === 'speed') {
+    if (budget < 1.2) s.mode = 'race';             // the human is about as fast as the AI: race 2 quick models
+  } else if (s.focus === 'right') {
+    s.pick = 'best'; s.effort = budget >= 3 ? 'high' : 'medium';
+    if (d >= .75 && budget >= 5) s.mode = 'council';
+    else if (budget >= 2.5) s.verify = true;
+  } else {
+    s.pick = 'both'; if (d >= .35) s.effort = 'medium';
+    if (d >= .55 && budget >= 2.5) s.verify = true;
+  }
+  if (q.kind === 'trivia' && budget >= 1.5) s.research = true;   // Wikipedia is free, it only costs a second
+  const level = d < .35 ? 'Easy one' : d < .65 ? 'Medium one' : 'Hard one';
+  const pace = budget >= 3 ? 'you usually take a while' : budget >= 1.5 ? 'it has a bit of time' : 'you answer fast';
+  const focus = { speed: 'speed matters most', right: 'being right matters most', both: 'speed and being right both matter' }[s.focus];
+  const plan = s.mode === 'council' ? '3 models answer and a judge picks the best (4 calls)'
+    : s.mode === 'race' ? '2 fast models race (2 calls)'
+    : s.verify ? 'one model answers and another double-checks (2 calls)'
+    : 'one ' + (s.pick === 'fast' ? 'quick' : 'strong') + ' model answers (1 call)';
+  s.why = `${level}, ${pace}, so ${focus}: ${plan}${s.research ? ', after a free Wikipedia lookup' : ''}`;
+  return s;
+}
 function settingsFor(q) {
-  const a = AUTO[q.kind];
-  return G.aiCtl ? { ...a, model: 'auto' } : { ...G.manual, pick: 'best', task: a.task, why: 'you are in control' };
+  return G.aiCtl ? decide(q) : { ...G.manual, pick: 'best', task: KIND[q.kind].task, racers: 3, why: 'you are in control' };
 }
 
 const speedOf = id => G.speed[id] ?? health(id)?.ms ?? 8000;
@@ -165,10 +204,13 @@ const clip = t => (t || '').replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, '').trim
 const abortError = () => Object.assign(new Error('Stopped'), { name: 'AbortError' });
 
 function gameSys(q, s, sources) {
-  let t = 'You are playing a fast quiz game against a human. Answer as well and as quickly as you can. Your whole reply must be under 300 characters. ';
+  let t = 'You are playing a fast quiz game against a human. Getting it right and answering fast is what wins. ' +
+    'HARD LIMIT: your whole reply must be at most 300 characters; anything longer is cut off, so keep it short. ';
   t += q.kind === 'human'
     ? 'Write exactly what a real person would type: casual and natural, maybe lowercase or a small typo. Never sound like an AI. Output only the message itself, no quotes.'
-    : 'Reply with only the answer, no preamble.';
+    : q.kind === 'grammar'
+    ? 'This is a grammar question, so your answer must use correct grammar and spelling. Reply with only the answer.'
+    : 'Reply with only the answer, no preamble and no explanation. Casual is fine: grammar, capitals and small typos do not matter here.';
   if (s.effort === 'high') t += ' Check your answer carefully before replying.';
   if (sources?.length) t += '\n\nFacts that may help:\n' + sources.map(x => `${x.title}: ${x.text.slice(0, 500)}`).join('\n');
   return t;
@@ -195,10 +237,11 @@ async function aiAnswer(q, s, signal, ui) {
   let sources = [];
   if (s.research) { ui.status('Looking it up on Wikipedia…'); sources = (await research(q.text)).slice(0, 3); }
   const msgs = [{ role: 'system', content: gameSys(q, s, sources) }, { role: 'user', content: q.text }];
+  const tAnswer = performance.now();
   let res = null;
 
   if (s.mode === 'race') {
-    const picks = pickDiverse(list.slice(0, 6), 3), ctrls = picks.map(() => new AbortController());
+    const picks = pickDiverse(list.slice(0, 6), s.racers || 3), ctrls = picks.map(() => new AbortController());
     const stopAll = () => ctrls.forEach(c => c.abort());
     signal.addEventListener('abort', stopAll);
     ui.status('Racing ' + picks.map(nice).join(', '));
@@ -238,13 +281,16 @@ async function aiAnswer(q, s, signal, ui) {
     ui.status(nice(res.m));
   }
 
+  if (s.mode !== 'council') res.draftMs = performance.now() - tAnswer;
+  // Skip the double-check if there isn't enough of the round left for it.
+  if (s.verify && performance.now() - G.t0 > ROUND_MS - 15000) { s.verify = false; ui.status(nice(res.m) + ' · no time left to double-check'); }
   if (s.verify) {
     const checker = list.find(m => m.id.split('/')[0] !== res.m.id.split('/')[0]) || list.find(m => m !== res.m);
     if (checker) {
       ui.status(nice(checker) + ' is double-checking…');
       try {
         const r = await runOne(checker, [
-          { role: 'system', content: 'You check answers in a fast quiz game. If the answer is correct, reply with exactly APPROVED. If it is wrong, reply with only the corrected answer, under 300 characters.' },
+          { role: 'system', content: 'You check answers in a fast quiz game. Only the content matters: ignore grammar, typos and style' + (q.kind === 'grammar' ? ', except that this is a grammar question, so grammar counts' : '') + '. If the answer is correct, reply with exactly APPROVED. If it is wrong, reply with only the corrected answer, at most 300 characters.' },
           { role: 'user', content: `Question: ${q.text}\nAnswer: ${res.t}` }
         ], { ...s, effort: 'medium' }, signal);
         if (r && !/^\W*APPROVED\b/i.test(r)) { res = { m: res.m, t: r, fixedBy: checker }; ui.text(r); ui.status(nice(res.m) + ' · fixed by ' + nice(checker)); }
@@ -263,6 +309,7 @@ async function aiReferee(q, human, ai, answerer, signal) {
   const prompt = `Question: ${q.text}\n` + (q.answer !== undefined || q.accept ? `Right answer: ${rightAnswer(q)}\n` : '') +
     `HUMAN answered in ${sec(human.ms)}: "${human.text || '(nothing)'}"\nAI answered in ${sec(ai.ms)}: "${ai.text || '(nothing)'}"\n\n` +
     'Rules: the better answer wins. When there is a right answer, a correct answer beats a wrong one. ' +
+    (q.kind === 'grammar' ? 'This is a grammar question, so grammar and spelling count. ' : 'Short, casual answers with typos or bad grammar are fine and must not lose points: only being right (or doing the task well) and being fast count. ') +
     (q.kind === 'human' ? 'For this question, the answer that sounds more like a real person typing wins. ' : '') +
     'If both answers are equally good, the faster one wins. If both are wrong or empty, it is a draw. Be fair, do not favour the AI.\n' +
     'Reply with JSON only: {"winner":"human"|"ai"|"draw","reason":"one short sentence"}';
@@ -389,7 +436,8 @@ async function startRound() {
   const humanP = new Promise(res => { G.humanDone = res; });
   const aiP = aiAnswer(G.q, G.cur, ctrl.signal, { text: setAiText, status: setAiStatus }).then(r => {
     G.ai.ms = performance.now() - G.t0; G.ai.text = r.t; G.ai.model = r.m;
-    G.speed[r.m.id] = Math.round(G.speed[r.m.id] ? G.speed[r.m.id] * .6 + G.ai.ms * .4 : G.ai.ms); store.set('speed', G.speed);
+    const ms = r.draftMs;   // the model's own speed, without checks, lookups or council steps
+    if (ms) G.speed[r.m.id] = Math.round(G.speed[r.m.id] ? G.speed[r.m.id] * .6 + ms * .4 : ms); store.set('speed', G.speed);
     setAiText(r.t); $('#aTime').textContent = '⏱ ' + secs(G.ai.ms); renderControls();
   }).catch(e => {
     if (G.ctrl !== ctrl) return;
@@ -401,6 +449,7 @@ async function startRound() {
   if (G.ctrl !== ctrl) return;   // a new match started meanwhile
 
   G.human.ok = isCorrect(G.q, G.human.text); G.ai.ok = isCorrect(G.q, G.ai.text);
+  if (G.human.ms != null) { G.humanMs = Math.round(G.humanMs * .6 + G.human.ms * .4); store.set('humanMs', G.humanMs); }
   G.phase = 'voting'; renderControls(); renderVoting();
   const jc = new AbortController(); G.judgeCtrl = jc;
   G.judgeP = aiReferee(G.q, G.human, G.ai, G.ai.model, jc.signal);
